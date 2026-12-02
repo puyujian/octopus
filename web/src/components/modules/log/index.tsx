@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLogs, useLogSiteActionTargets, type LogKeywordMode, type LogKeywordScope } from '@/api/endpoints/log';
-import { LogCard, type LogSiteActionTargets } from './Item';
+import { ActiveLogCard, LogCard, type LogSiteActionTargets } from './Item';
 import { ChevronDown, ChevronUp, Loader2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
@@ -84,7 +84,15 @@ export function Log() {
     const warning = liveLogsQuery.warning;
 
     const [expandedLogIDs, setExpandedLogIDs] = useState<ReadonlySet<number>>(() => new Set());
-    const rows = useMemo(() => groupLogRows(logs, expandedLogIDs), [logs, expandedLogIDs]);
+    const activeLogs = liveLogsQuery.activeLogs;
+    const rows = useMemo<ReturnType<typeof groupLogRows>>(() => {
+        const done = groupLogRows(logs, expandedLogIDs);
+        if (!activeLogs.length) return done;
+        const visible = new Set(logs.map((item) => item.id));
+        const active = activeLogs.filter((item) => !visible.has(item.id))
+            .sort((a, b) => b.time - a.time).map((log) => ({ log }));
+        return [...active, ...done];
+    }, [activeLogs, logs, expandedLogIDs]);
     const toggleStack = useCallback((ids: number[], expanded: boolean) => {
         setExpandedLogIDs((current) => {
             const next = new Set(current);
@@ -96,7 +104,7 @@ export function Log() {
         });
     }, []);
 
-    const logIDs = useMemo(() => rows.map(({ log }) => log.id), [rows]);
+    const logIDs = useMemo(() => logs.map((log) => log.id), [logs]);
     const siteActionTargetsQuery = useLogSiteActionTargets(logIDs, logs.length > 0);
     const siteActionTargets = useMemo(() => {
         const next = new Map<number, LogSiteActionTargets>();
@@ -182,7 +190,9 @@ export function Log() {
                     getItemKey={({ log }) => `log-${log.id}`}
                     renderItem={({ log, stack }) => (
                         <div className="min-w-0">
-                            <LogCard log={log} siteTargets={siteActionTargets.get(log.id) ?? null} />
+                            {log.pending
+                                ? <ActiveLogCard log={log} />
+                                : <LogCard log={log} siteTargets={siteActionTargets.get(log.id) ?? null} />}
                             {stack && (
                                 <button
                                     type="button"

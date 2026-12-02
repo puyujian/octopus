@@ -187,7 +187,7 @@ func fetchAccountTokensForCreatePreflight(ctx context.Context, siteRecord *model
 		}
 		userID, _ := anyRouterDiscoverUserID(ctx, siteRecord, account, accessToken)
 		return fetchAnyRouterManagementTokens(ctx, siteRecord, account, accessToken, userID)
-	case model.SitePlatformNewAPI, model.SitePlatformOneAPI, model.SitePlatformOneHub, model.SitePlatformDoneHub:
+	case model.SitePlatformNewAPI, model.SitePlatformAgentRouter, model.SitePlatformOneAPI, model.SitePlatformOneHub, model.SitePlatformDoneHub:
 		accessToken, err := resolveManagedAccessToken(ctx, siteRecord, account)
 		if err != nil {
 			return nil, err
@@ -211,7 +211,7 @@ func createAccountTokenUpstream(ctx context.Context, siteRecord *model.Site, acc
 	switch siteRecord.Platform {
 	case model.SitePlatformAnyRouter:
 		return createAnyRouterToken(ctx, siteRecord, account, groupKey, name)
-	case model.SitePlatformNewAPI, model.SitePlatformOneAPI, model.SitePlatformOneHub, model.SitePlatformDoneHub:
+	case model.SitePlatformNewAPI, model.SitePlatformAgentRouter, model.SitePlatformOneAPI, model.SitePlatformOneHub, model.SitePlatformDoneHub:
 		return createManagementPlatformToken(ctx, siteRecord, account, groupKey, name)
 	case model.SitePlatformSub2API:
 		return createSub2APIToken(ctx, siteRecord, account, groupKey, name)

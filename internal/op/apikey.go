@@ -2,8 +2,13 @@ package op
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"sync"
+	"time"
 
+	"github.com/bestruirui/octopus/internal/apperror"
 	"github.com/bestruirui/octopus/internal/db"
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/utils/cache"
@@ -11,8 +16,16 @@ import (
 
 var apiKeyCache = cache.New[int, model.APIKey](16)
 var apiKeyIDMap = cache.New[string, int](16)
+var apiKeyWriteLock sync.Mutex
+
+var ErrAPIKeyAlreadyExists = errors.New("API key already exists")
 
 func APIKeyCreate(key *model.APIKey, ctx context.Context) error {
+	apiKeyWriteLock.Lock()
+	defer apiKeyWriteLock.Unlock()
+	if _, exists := apiKeyIDMap.Get(key.APIKey); exists {
+		return ErrAPIKeyAlreadyExists
+	}
 	if err := db.GetDB().WithContext(ctx).Create(key).Error; err != nil {
 		return fmt.Errorf("failed to create API key: %w", err)
 	}
@@ -22,6 +35,8 @@ func APIKeyCreate(key *model.APIKey, ctx context.Context) error {
 }
 
 func APIKeyUpdate(key *model.APIKey, ctx context.Context) error {
+	apiKeyWriteLock.Lock()
+	defer apiKeyWriteLock.Unlock()
 	existing, ok := apiKeyCache.Get(key.ID)
 	if !ok {
 		return fmt.Errorf("API key not found")
@@ -55,10 +70,38 @@ func APIKeyGetByAPIKey(apiKey string, ctx context.Context) (model.APIKey, error)
 	if !ok {
 		return model.APIKey{}, fmt.Errorf("API key not found")
 	}
-	return APIKeyGet(id, ctx)
+	key, err := APIKeyGet(id, ctx)
+	if err != nil || key.APIKey != apiKey {
+		return model.APIKey{}, fmt.Errorf("API key not found")
+	}
+	return key, nil
+}
+
+func APIKeyCheck(key model.APIKey, countRequest bool) (retryAfter int, err error) {
+	if !key.Enabled {
+		return 0, apperror.New(apperror.CodeAuthAPIKeyDisabled, "API key is disabled").WithStatus(http.StatusUnauthorized)
+	}
+	if key.ExpireAt > 0 && key.ExpireAt < time.Now().Unix() {
+		return 0, apperror.New(apperror.CodeAuthAPIKeyExpired, "API key has expired").WithStatus(http.StatusUnauthorized)
+	}
+	if key.MaxCost > 0 {
+		used := StatsAPIKeyGet(key.ID).StatsMetrics
+		if key.MaxCost < used.OutputCost+used.InputCost {
+			return 0, apperror.New(apperror.CodeAuthAPIKeyCostExceeded, "API key has reached the max cost").WithStatus(http.StatusUnauthorized)
+		}
+	}
+	if countRequest {
+		if allowed, wait := RateLimitCheck(key.ID, key.MaxRPM); !allowed {
+			return wait, apperror.New(apperror.CodeAuthAPIKeyRateLimited, "API key has exceeded the rate limit").WithStatus(http.StatusTooManyRequests)
+		}
+	}
+	return 0, nil
 }
 
 func APIKeyDelete(id int, ctx context.Context) error {
+	apiKeyWriteLock.Lock()
+	defer apiKeyWriteLock.Unlock()
+	existing, _ := apiKeyCache.Get(id)
 	k := model.APIKey{
 		ID: id,
 	}
@@ -74,7 +117,7 @@ func APIKeyDelete(id int, ctx context.Context) error {
 	}
 	RateLimitDel(id)
 	apiKeyCache.Del(k.ID)
-	apiKeyIDMap.Del(k.APIKey)
+	apiKeyIDMap.Del(existing.APIKey)
 	return nil
 }
 

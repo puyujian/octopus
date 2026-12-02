@@ -187,7 +187,7 @@ func AutoCompleteSiteSourceKeys(ctx context.Context, siteID int, accountID int) 
 
 func fetchRemoteTokensForAutoCompletion(ctx context.Context, siteRecord *model.Site, account *model.SiteAccount) ([]siteRemoteToken, error) {
 	switch siteRecord.Platform {
-	case model.SitePlatformNewAPI, model.SitePlatformOneAPI, model.SitePlatformOneHub, model.SitePlatformDoneHub:
+	case model.SitePlatformNewAPI, model.SitePlatformAgentRouter, model.SitePlatformOneAPI, model.SitePlatformOneHub, model.SitePlatformDoneHub:
 		accessToken, err := resolveManagedAccessToken(ctx, siteRecord, account)
 		if err != nil {
 			return nil, err
@@ -332,7 +332,7 @@ func fetchRemoteTokenKeyForAutoCompletion(ctx context.Context, siteRecord *model
 	}
 
 	switch siteRecord.Platform {
-	case model.SitePlatformNewAPI, model.SitePlatformOneAPI, model.SitePlatformOneHub, model.SitePlatformDoneHub:
+	case model.SitePlatformNewAPI, model.SitePlatformAgentRouter, model.SitePlatformOneAPI, model.SitePlatformOneHub, model.SitePlatformDoneHub:
 		accessToken, err := resolveManagedAccessToken(ctx, siteRecord, account)
 		if err != nil {
 			return "", err

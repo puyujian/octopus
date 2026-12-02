@@ -147,9 +147,13 @@ func GetLLMPrice(modelName string) *model.LLMPrice {
 	if err == nil {
 		return &price
 	}
+	return GetPresetPrice(modelName)
+}
+
+func GetPresetPrice(modelName string) *model.LLMPrice {
 	llmPriceLock.RLock()
 	defer llmPriceLock.RUnlock()
-	price, ok := llmPrice[modelName]
+	price, ok := llmPrice[strings.ToLower(modelName)]
 	if !ok {
 		return nil
 	}

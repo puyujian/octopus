@@ -297,11 +297,15 @@ func RelayLogFlushPending(ctx context.Context) error {
 }
 
 func RelayLogAdd(ctx context.Context, relayLog model.RelayLog) error {
+	if relayLog.ID == 0 {
+		relayLog.ID = snowflake.GenerateID()
+	} else {
+		relayLogEnd(relayLog.ID)
+	}
 	enabled, err := SettingGetBool(model.SettingKeyRelayLogKeepEnabled)
 	if err != nil {
 		return err
 	}
-	relayLog.ID = snowflake.GenerateID()
 	relayLog.PopulateDerivedMetrics()
 	notifySubscribers(relayLog)
 	appendRelayLogRecent(relayLog)

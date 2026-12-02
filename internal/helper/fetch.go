@@ -3,107 +3,129 @@ package helper
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/bestruirui/octopus/internal/model"
+	"github.com/bestruirui/octopus/internal/op"
 	"github.com/bestruirui/octopus/internal/transformer/outbound"
 	"github.com/dlclark/regexp2"
 )
 
 const modelFetchUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
 
+type modelFetcher func(*http.Client, context.Context, model.Channel, string) ([]string, error)
+
 func FetchModels(ctx context.Context, request model.Channel) ([]string, error) {
 	client, err := ChannelHTTPClientWithContext(ctx, &request)
 	if err != nil {
 		return nil, err
 	}
-	if request.Type == outbound.OutboundTypeAuto {
-		return fetchAutoModels(client, ctx, request)
+	base, err := url.Parse(request.GetBaseUrl())
+	if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") {
+		return nil, fmt.Errorf("invalid channel base URL")
 	}
-	fetchModel, err := fetchModelsForType(client, ctx, request, request.Type)
+
+	routeTypes := []outbound.OutboundType{request.Type}
+	switch request.Type {
+	case outbound.OutboundTypeAuto:
+		routeTypes = []outbound.OutboundType{request.ModelRoutes.Normalize().FallbackType,
+			outbound.OutboundTypeOpenAIChat, outbound.OutboundTypeAnthropic, outbound.OutboundTypeGemini}
+	case outbound.OutboundTypeAnthropic, outbound.OutboundTypeGemini:
+		routeTypes = append(routeTypes, outbound.OutboundTypeOpenAIChat)
+	}
+	models, err := probeModelEndpoints(client, ctx, request, base, routeTypes)
 	if err != nil {
 		return nil, err
 	}
-	return filterFetchedModels(fetchModel, request.MatchRegex)
+	globalFilter, _ := op.SettingGetString(model.SettingKeyModelFilter)
+	filters := []string{globalFilter}
+	if request.MatchRegex != nil {
+		filters = append(filters, *request.MatchRegex)
+	}
+	return filterFetchedModels(models, filters)
 }
 
-func fetchModelsForType(client *http.Client, ctx context.Context, request model.Channel, routeType outbound.OutboundType) ([]string, error) {
-	request.Type = routeType
-	var fetchModel []string
-	var err error
-	switch routeType {
-	case outbound.OutboundTypeAnthropic:
-		fetchModel, err = fetchAnthropicModels(client, ctx, request)
-	case outbound.OutboundTypeGemini:
-		fetchModel, err = fetchGeminiModels(client, ctx, request)
-	default:
-		fetchModel, err = fetchOpenAIModels(client, ctx, request)
+func probeModelEndpoints(client *http.Client, ctx context.Context, channel model.Channel, base *url.URL, routeTypes []outbound.OutboundType) ([]string, error) {
+	fetchers := make([]modelFetcher, 0, len(routeTypes))
+	seen := make(map[outbound.OutboundType]bool)
+	for _, routeType := range routeTypes {
+		fetch := fetchOpenAIModels
+		switch routeType {
+		case outbound.OutboundTypeAnthropic:
+			fetch = fetchAnthropicModels
+		case outbound.OutboundTypeGemini:
+			fetch = fetchGeminiModels
+		default:
+			routeType = outbound.OutboundTypeOpenAIChat
+		}
+		if !seen[routeType] {
+			seen[routeType] = true
+			fetchers = append(fetchers, fetch)
+		}
 	}
-	return fetchModel, err
+	paths := []string{"models"}
+	if !apiVersionSegment.MatchString(base.Path) {
+		paths = append(paths, "v1/models", "api/v1/models", "v1beta/models")
+	}
+	var configuredErr error
+	for pathIndex, path := range paths {
+		endpoint := base.JoinPath(path).String()
+		for protocolIndex, fetch := range fetchers {
+			models, err := fetch(client, ctx, channel, endpoint)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if len(models) > 0 {
+				return models, nil
+			}
+			if pathIndex == 0 && protocolIndex == 0 {
+				configuredErr = err
+			}
+			var transportErr *url.Error
+			if errors.As(err, &transportErr) {
+				return nil, err
+			}
+		}
+	}
+	// Only the configured endpoint can report a successful empty model list.
+	return []string{}, configuredErr
 }
 
-func fetchAutoModels(client *http.Client, ctx context.Context, request model.Channel) ([]string, error) {
-	fallback := request.ModelRoutes.Normalize().FallbackType
-	candidates := []outbound.OutboundType{
-		fallback,
-		outbound.OutboundTypeOpenAIChat,
-		outbound.OutboundTypeAnthropic,
-		outbound.OutboundTypeGemini,
-	}
-	seen := make(map[outbound.OutboundType]struct{}, len(candidates))
-	errors := make([]string, 0, len(candidates))
-	for _, routeType := range candidates {
-		if !routeType.IsConcrete() {
+func filterFetchedModels(models []string, filters []string) ([]string, error) {
+	for _, filter := range filters {
+		if filter == "" {
 			continue
 		}
-		if _, ok := seen[routeType]; ok {
-			continue
-		}
-		seen[routeType] = struct{}{}
-		models, err := fetchModelsForType(client, ctx, request, routeType)
-		if err == nil && len(models) > 0 {
-			return filterFetchedModels(models, request.MatchRegex)
-		}
-		if err != nil {
-			errors = append(errors, fmt.Sprintf("type %d: %v", routeType, err))
-		}
-	}
-	if len(errors) > 0 {
-		return nil, fmt.Errorf("auto model fetch failed: %s", strings.Join(errors, "; "))
-	}
-	return []string{}, nil
-}
-
-func filterFetchedModels(fetchModel []string, matchRegex *string) ([]string, error) {
-	if matchRegex != nil && *matchRegex != "" {
-		matchModel := make([]string, 0)
-		re, err := regexp2.Compile(*matchRegex, regexp2.ECMAScript)
+		re, err := regexp2.Compile(filter, regexp2.ECMAScript)
 		if err != nil {
 			return nil, err
 		}
-		for _, model := range fetchModel {
-			matched, err := re.MatchString(model)
+		matchedModels := make([]string, 0, len(models))
+		for _, name := range models {
+			matched, err := re.MatchString(name)
 			if err != nil {
 				return nil, err
 			}
 			if matched {
-				matchModel = append(matchModel, model)
+				matchedModels = append(matchedModels, name)
 			}
 		}
-		return matchModel, nil
+		models = matchedModels
 	}
-	return fetchModel, nil
+	return models, nil
 }
 
 // refer: https://platform.openai.com/docs/api-reference/models/list
-func fetchOpenAIModels(client *http.Client, ctx context.Context, request model.Channel) ([]string, error) {
+func fetchOpenAIModels(client *http.Client, ctx context.Context, request model.Channel, endpoint string) ([]string, error) {
 	req, _ := http.NewRequestWithContext(
 		ctx,
 		http.MethodGet,
-		request.GetBaseUrl()+"/models",
+		endpoint,
 		nil,
 	)
 	applyDefaultModelRequestHeaders(req, request)
@@ -124,15 +146,20 @@ func fetchOpenAIModels(client *http.Client, ctx context.Context, request model.C
 		return nil, err
 	}
 
+	if result.Data == nil {
+		return nil, fmt.Errorf("upstream response has no data model list")
+	}
 	models := make([]string, 0, len(result.Data))
 	for _, m := range result.Data {
-		models = append(models, m.ID)
+		if m.ID != "" {
+			models = append(models, m.ID)
+		}
 	}
 	return models, nil
 }
 
 // refer: https://ai.google.dev/api/models
-func fetchGeminiModels(client *http.Client, ctx context.Context, request model.Channel) ([]string, error) {
+func fetchGeminiModels(client *http.Client, ctx context.Context, request model.Channel, endpoint string) ([]string, error) {
 	var allModels []string
 	pageToken := ""
 
@@ -140,7 +167,7 @@ func fetchGeminiModels(client *http.Client, ctx context.Context, request model.C
 		req, _ := http.NewRequestWithContext(
 			ctx,
 			http.MethodGet,
-			request.GetBaseUrl()+"/models",
+			endpoint,
 			nil,
 		)
 		applyDefaultModelRequestHeaders(req, request)
@@ -163,9 +190,14 @@ func fetchGeminiModels(client *http.Client, ctx context.Context, request model.C
 		}
 		resp.Body.Close()
 
+		if result.Models == nil {
+			return nil, fmt.Errorf("upstream response has no Gemini model list")
+		}
 		for _, m := range result.Models {
 			name := strings.TrimPrefix(m.Name, "models/")
-			allModels = append(allModels, name)
+			if name != "" {
+				allModels = append(allModels, name)
+			}
 		}
 
 		if result.NextPageToken == "" {
@@ -173,21 +205,18 @@ func fetchGeminiModels(client *http.Client, ctx context.Context, request model.C
 		}
 		pageToken = result.NextPageToken
 	}
-	if len(allModels) == 0 {
-		return fetchOpenAIModels(client, ctx, request)
-	}
 	return allModels, nil
 }
 
 // refer: https://platform.claude.com/docs
-func fetchAnthropicModels(client *http.Client, ctx context.Context, request model.Channel) ([]string, error) {
+func fetchAnthropicModels(client *http.Client, ctx context.Context, request model.Channel, endpoint string) ([]string, error) {
 	var allModels []string
 	var afterID string
 	for {
 		req, _ := http.NewRequestWithContext(
 			ctx,
 			http.MethodGet,
-			request.GetBaseUrl()+"/models",
+			endpoint,
 			nil,
 		)
 		applyDefaultModelRequestHeaders(req, request)
@@ -211,8 +240,13 @@ func fetchAnthropicModels(client *http.Client, ctx context.Context, request mode
 		}
 		resp.Body.Close()
 
+		if result.Data == nil {
+			return nil, fmt.Errorf("upstream response has no Anthropic model list")
+		}
 		for _, m := range result.Data {
-			allModels = append(allModels, m.ID)
+			if m.ID != "" {
+				allModels = append(allModels, m.ID)
+			}
 		}
 
 		if !result.HasMore {
@@ -220,9 +254,6 @@ func fetchAnthropicModels(client *http.Client, ctx context.Context, request mode
 		}
 
 		afterID = result.LastID
-	}
-	if len(allModels) == 0 {
-		return fetchOpenAIModels(client, ctx, request)
 	}
 	return allModels, nil
 }
@@ -241,8 +272,8 @@ func applyDefaultModelRequestHeaders(req *http.Request, request model.Channel) {
 		req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 	}
 	for _, header := range request.CustomHeader {
-		if header.HeaderKey != "" {
-			req.Header.Set(header.HeaderKey, header.HeaderValue)
+		if value, ok := header.ResolveValue(nil); ok && header.HeaderKey != "" {
+			req.Header.Set(header.HeaderKey, value)
 		}
 	}
 }

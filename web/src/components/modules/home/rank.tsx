@@ -9,7 +9,7 @@ import { useHomeViewStore, type RankSortMode } from '@/components/modules/home/s
 
 type ChannelData = NonNullable<ReturnType<typeof useChannelList>['data']>[number];
 
-export function Rank() {
+export function Rank({ hideNames = false }: { hideNames?: boolean }) {
     const { data: channelData } = useChannelList();
     const t = useTranslations('home.rank');
     const rankSortMode = useHomeViewStore((state) => state.rankSortMode);
@@ -64,7 +64,7 @@ export function Rank() {
                             </div>
 
                             <div className="flex-1 min-w-0">
-                                <p className="font-medium text-sm truncate">{channel.raw.name}</p>
+                                <p className="font-medium text-sm truncate">{hideNames ? `${t('hiddenChannel')} ${rank}` : channel.raw.name}</p>
                                 {mode === 'count' && (() => {
                                     const successCount = channel.formatted.request_success.raw;
                                     const failedCount = channel.formatted.request_failed.raw;

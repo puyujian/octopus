@@ -3,17 +3,18 @@
 
 /**
  * Cache naming
- * - Prefix MUST match `web/src/lib/sw.ts` (OCTOPUS_CACHE_PREFIX)
+ * - Cache naming must match `web/src/lib/sw.ts`
  * - Bump CACHE_VERSION when you change caching behavior in this file
  * - FONT cache is version-independent (fonts persist across updates)
  */
-const CACHE_PREFIX = 'octopus';
-const CACHE_VERSION = 'v1';
+const APP_PATH = new URL(self.registration.scope).pathname;
+const CACHE_PREFIX = APP_PATH === '/' ? 'octopus' : `octopus-${encodeURIComponent(APP_PATH)}`;
+const CACHE_VERSION = 'v2';
 const CACHE_NAMES = {
     static: `${CACHE_PREFIX}-static-${CACHE_VERSION}`,
     app: `${CACHE_PREFIX}-app-${CACHE_VERSION}`,
     // Font cache is NOT versioned - persists across app updates
-    font: `${CACHE_PREFIX}-font`,
+    font: `octopus-font`,
 };
 
 const SW_MESSAGE_TYPE = {
@@ -23,7 +24,8 @@ const SW_MESSAGE_TYPE = {
 };
 
 // Precache (PWA essentials)
-const PRECACHE_URLS = ['/', '/manifest.json', '/web-app-manifest-192x192.png', '/web-app-manifest-512x512.png', '/logo-dark.svg'];
+const PRECACHE_URLS = ['', 'manifest.json', 'web-app-manifest-192x192.png', 'web-app-manifest-512x512.png', 'logo-dark.svg']
+    .map((path) => APP_PATH + path);
 
 // ============ 安装事件 ============
 self.addEventListener('install', (event) => {
@@ -62,8 +64,9 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // 跳过 API 请求和开发环境 HMR
-    if (url.pathname.startsWith('/api/') || url.pathname.includes('webpack-hmr')) {
+    if (!url.pathname.startsWith(APP_PATH)) return;
+    const path = url.pathname.slice(APP_PATH.length);
+    if (path === 'sw.js' || path === 'api' || path === 'v1' || path.startsWith('api/') || path.startsWith('v1/') || path.includes('webpack-hmr')) {
         return;
     }
 
@@ -74,20 +77,20 @@ self.addEventListener('fetch', (event) => {
     }
 
     // /_next/static/ 资源：Cache First（带哈希，永不变）
-    if (url.pathname.startsWith('/_next/static/')) {
+    if (path.startsWith('_next/static/')) {
         event.respondWith(cacheFirst(request, CACHE_NAMES.static));
         return;
     }
 
     // /_next/data/ (预取数据)：Network First
-    if (url.pathname.startsWith('/_next/data/')) {
+    if (path.startsWith('_next/data/')) {
         event.respondWith(networkFirst(request, CACHE_NAMES.app));
         return;
     }
 
     // 页面导航：Network First，离线时返回缓存
     if (request.mode === 'navigate') {
-        event.respondWith(networkFirst(request, CACHE_NAMES.app, { fallbackUrl: '/' }));
+        event.respondWith(networkFirst(request, CACHE_NAMES.app, { fallbackUrl: APP_PATH }));
         return;
     }
 
@@ -188,7 +191,7 @@ self.addEventListener('message', (event) => {
 
 // ========= Helpers =========
 function isOctopusCacheName(name) {
-    return name.startsWith(`${CACHE_PREFIX}-`);
+    return name.startsWith(`${CACHE_PREFIX}-app-`) || name.startsWith(`${CACHE_PREFIX}-static-`);
 }
 
 async function deleteOctopusCaches({ keep } = {}) {

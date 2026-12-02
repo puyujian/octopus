@@ -4,13 +4,16 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/bestruirui/octopus/internal/db"
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/utils/cache"
+	"gorm.io/gorm"
 )
 
 var llmModelCache = cache.New[string, model.LLMPrice](16)
+var llmWriteLock sync.Mutex
 
 func LLMList(ctx context.Context) ([]model.LLMInfo, error) {
 	models := make([]model.LLMInfo, 0, llmModelCache.Len())
@@ -24,6 +27,8 @@ func LLMList(ctx context.Context) ([]model.LLMInfo, error) {
 }
 
 func LLMUpdate(model model.LLMInfo, ctx context.Context) error {
+	llmWriteLock.Lock()
+	defer llmWriteLock.Unlock()
 	_, ok := llmModelCache.Get(model.Name)
 	if !ok {
 		return fmt.Errorf("model not found")
@@ -36,6 +41,8 @@ func LLMUpdate(model model.LLMInfo, ctx context.Context) error {
 }
 
 func LLMDelete(modelName string, ctx context.Context) error {
+	llmWriteLock.Lock()
+	defer llmWriteLock.Unlock()
 	_, ok := llmModelCache.Get(modelName)
 	if !ok {
 		return fmt.Errorf("model not found")
@@ -50,6 +57,8 @@ func LLMBatchDelete(modelNames []string, ctx context.Context) error {
 	if len(modelNames) == 0 {
 		return nil
 	}
+	llmWriteLock.Lock()
+	defer llmWriteLock.Unlock()
 	if err := db.GetDB().WithContext(ctx).Where("name IN ?", modelNames).Delete(&model.LLMInfo{}).Error; err != nil {
 		return err
 	}
@@ -57,6 +66,8 @@ func LLMBatchDelete(modelNames []string, ctx context.Context) error {
 	return nil
 }
 func LLMCreate(model model.LLMInfo, ctx context.Context) error {
+	llmWriteLock.Lock()
+	defer llmWriteLock.Unlock()
 	model.Name = strings.ToLower(model.Name)
 	_, ok := llmModelCache.Get(model.Name)
 	if ok {
@@ -72,6 +83,8 @@ func LLMBatchCreate(llmInfos []model.LLMInfo, ctx context.Context) error {
 	if len(llmInfos) == 0 {
 		return nil
 	}
+	llmWriteLock.Lock()
+	defer llmWriteLock.Unlock()
 	seen := make(map[string]struct{}, len(llmInfos))
 	newLLMInfos := make([]model.LLMInfo, 0, len(llmInfos))
 	for _, llmInfo := range llmInfos {
@@ -102,6 +115,36 @@ func LLMGet(name string) (model.LLMPrice, error) {
 		return model.LLMPrice{}, fmt.Errorf("model not found")
 	}
 	return price, nil
+}
+
+func LLMRebuildPrices(ctx context.Context, presetPrice func(string) *model.LLMPrice) (int, error) {
+	llmWriteLock.Lock()
+	defer llmWriteLock.Unlock()
+
+	var updates []model.LLMInfo
+	for name, current := range llmModelCache.GetAll() {
+		if preset := presetPrice(name); preset != nil && *preset != current {
+			updates = append(updates, model.LLMInfo{Name: name, LLMPrice: *preset})
+		}
+	}
+	if len(updates) == 0 {
+		return 0, nil
+	}
+	err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, row := range updates {
+			if err := tx.Save(&row).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, row := range updates {
+		llmModelCache.Set(row.Name, row.LLMPrice)
+	}
+	return len(updates), nil
 }
 
 func llmRefreshCache(ctx context.Context) error {

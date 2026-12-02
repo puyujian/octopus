@@ -4,9 +4,13 @@ import { useTranslations } from 'next-intl';
 import { CalendarCheck2, CalendarSync, DollarSign, Globe2, RefreshCw, type LucideIcon } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import {
+    AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+    AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { SettingKey } from '@/api/endpoints/setting';
 import { useLastSyncTime, useSyncChannel } from '@/api/endpoints/channel';
-import { useLastUpdateTime, useUpdateModelPrice } from '@/api/endpoints/model';
+import { useLastUpdateTime, useRebuildModelPrices, useUpdateModelPrice } from '@/api/endpoints/model';
 import { useCheckinAllSites, useSiteLastCheckinTime, useSiteLastSyncTime, useSyncAllSites } from '@/api/endpoints/site';
 import { toast } from '@/components/common/Toast';
 import { useSettingStore } from '@/stores/setting';
@@ -79,6 +83,8 @@ export function SettingSyncTasks() {
     const syncChannel = useSyncChannel();
     const { data: lastSyncTime } = useLastSyncTime();
     const updatePrice = useUpdateModelPrice();
+    const rebuildPrices = useRebuildModelPrices();
+    const modelFilter = useSettingField(SettingKey.ModelFilter);
     const { data: lastUpdateTime } = useLastUpdateTime();
     const syncAllSites = useSyncAllSites();
     const checkinAllSites = useCheckinAllSites();
@@ -124,6 +130,37 @@ export function SettingSyncTasks() {
                     onError: () => toast.error(t('syncTasks.llmPrice.failed')),
                 })}
             />
+
+            <label className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                <span>{t('syncTasks.modelFilter')}</span>
+                <Input className="max-w-full sm:w-64" spellCheck={false}
+                    value={modelFilter.value} onChange={(event) => modelFilter.setValue(event.target.value)}
+                    onBlur={modelFilter.save} placeholder={t('syncTasks.modelFilterPlaceholder')}
+                />
+            </label>
+            <div className="flex items-center justify-between gap-3 text-sm">
+                <span>{t('syncTasks.rebuildPrices.title')}</span>
+                <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                        <Button size="sm" variant="outline" disabled={rebuildPrices.isPending}>
+                            {t('syncTasks.rebuildPrices.button')}
+                        </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>{t('syncTasks.rebuildPrices.title')}</AlertDialogTitle>
+                            <AlertDialogDescription>{t('syncTasks.rebuildPrices.description')}</AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                            <AlertDialogCancel>{t('syncTasks.rebuildPrices.cancel')}</AlertDialogCancel>
+                            <AlertDialogAction onClick={() => rebuildPrices.mutate(undefined, {
+                                onSuccess: ({ updated }) => toast.success(t('syncTasks.rebuildPrices.success', { count: updated })),
+                                onError: () => toast.error(t('syncTasks.rebuildPrices.failed')),
+                            })}>{t('syncTasks.rebuildPrices.button')}</AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
+            </div>
 
             {/* 站点全量同步 */}
             <TaskRow

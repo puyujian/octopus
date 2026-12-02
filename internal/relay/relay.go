@@ -137,6 +137,9 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 
 	// 初始化 Metrics
 	metrics := NewRelayMetrics(apiKeyID, requestModel, rawBody, internalRequest)
+	_, logID, liveChars, endLog := trackHTTPRelay(c, apiKeyID, requestModel, metrics.StartTime, iter, hb)
+	defer endLog()
+	metrics.logID, metrics.liveChars = logID, liveChars
 	// 如果触发了 HTTP replay，记录 ws_mode=replay 和 ws_recovery=replay
 	if responsesReplayState != nil {
 		metrics.SetWSMode(dbmodel.RelayLogWSModeReplay)
@@ -795,6 +798,7 @@ func (ra *relayAttempt) handleWSStreamResponseV2(ctx context.Context, reader *ws
 	// a terminal event from a bare transport marker.
 	completion := &upstreamStreamCompletion{}
 	transform := func(ctx context.Context, data []byte) ([]byte, error) {
+		ra.metrics.countOutputText(data)
 		if err := completion.observe(data); err != nil {
 			return nil, err
 		}
@@ -1213,8 +1217,11 @@ func (ra *relayAttempt) copyHeaders(outboundRequest *http.Request) {
 		outboundRequest.Header.Set("User-Agent", "")
 	}
 	if len(ra.channel.CustomHeader) > 0 {
+		lookup := clientHeaderLookup(ra.clientRequestHeaders())
 		for _, header := range ra.channel.CustomHeader {
-			outboundRequest.Header.Set(header.HeaderKey, header.HeaderValue)
+			if value, ok := header.ResolveValue(lookup); ok {
+				outboundRequest.Header.Set(header.HeaderKey, value)
+			}
 		}
 	}
 }
@@ -1249,7 +1256,7 @@ func (ra *relayAttempt) sendRequestOnce(req *http.Request) (*http.Response, erro
 
 	req = ra.attachFirstTokenBudget(req)
 
-	response, err := httpClient.Do(req)
+	response, err := helper.DoUpstreamRequest(httpClient, req, ra.channel.GetBaseUrl())
 	if err != nil {
 		if timeoutErr := ra.firstTokenTimeoutIfNeeded(req.Context(), err); timeoutErr != nil {
 			ra.closeFirstTokenBudget()
@@ -1298,6 +1305,7 @@ func (ra *relayAttempt) handleStreamResponseWithSourceV2(ctx context.Context, re
 	// a terminal event from a bare transport marker.
 	completion := &upstreamStreamCompletion{}
 	transform := func(ctx context.Context, data []byte) ([]byte, error) {
+		ra.metrics.countOutputText(data)
 		if err := completion.observe(data); err != nil {
 			return nil, err
 		}
@@ -1386,10 +1394,35 @@ func (ra *relayAttempt) handleStreamResponsePassthroughV2(ctx context.Context, r
 	// Buffer for raw stream (for metrics collection)
 	var rawStreamBuf bytes.Buffer
 
+	var partialLine []byte
+	countOutput := func(chunk []byte) {
+		if ra.metrics.liveChars == nil {
+			return
+		}
+		for len(chunk) > 0 {
+			line, rest, complete := bytes.Cut(chunk, []byte("\n"))
+			if !complete {
+				partialLine = append(partialLine, line...)
+				return
+			}
+			if len(partialLine) > 0 {
+				line = append(partialLine, line...)
+			}
+			if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+				ra.metrics.countOutputText(bytes.TrimSpace(data))
+			}
+			partialLine = partialLine[:0]
+			chunk = rest
+		}
+	}
+
 	// Create StreamProcessor
 	processor := stream.NewStreamProcessor(stream.StreamConfig{
-		Source:            stream.NewRawSource(response.Body, 32*1024),
-		Transform:         nil, // Passthrough: no transformation
+		Source: stream.NewRawSource(response.Body, 32*1024),
+		Transform: func(_ context.Context, chunk []byte) ([]byte, error) {
+			countOutput(chunk)
+			return chunk, nil
+		},
 		Writer:            ra.getStreamWriter(),
 		Context:           ctx,
 		FirstTokenTimeout: firstTokenTimeout,

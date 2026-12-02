@@ -123,14 +123,20 @@ docker compose up -d
 - 用户名：`admin`
 - 密码：`admin`
 
-> ⚠️ **登录提示密码错误？大概率是装过原版、`data` 目录里残留了旧数据**（旧账号密码被保留了下来）。
-> 解决：记得旧密码就用旧的；不记得就**清空数据目录后重新部署**。详见 [FAQ Q1](#q1-默认-adminadmin-登录失败)。
+> 已有数据目录会保留原账号。忘记密码时可用下面的命令重置。
 
 ### 4.3 立刻改密码
 
 登录后请尽快去 **设置 → 账户设置 → 修改密码**（也可以同时改用户名）。新密码至少 6 位。
 
 > 这里也顺便说明：本项目的登录密钥会持久化到数据库，改密码是安全的。
+
+忘记管理员密码时，在 Compose 目录运行下面两条命令。服务重启后用新密码登录。
+
+```bash
+docker compose exec -w /app octopus /app/octopus passwd '<new-password>'
+docker compose restart octopus
+```
 
 ---
 
@@ -414,7 +420,7 @@ base_url = "http://127.0.0.1:8080/v1"
 |------|------|
 | 渠道名称 | 自定义 |
 | 渠道类型 | OpenAI Chat / OpenAI Response / Anthropic / Gemini / 火山引擎 / OpenAI Embedding |
-| Base URLs | 只填基础地址，程序按类型自动补 `/chat/completions`、`/responses`、`/messages` 等；可填多个端点做"最低延迟优选" |
+| Base URLs | 填写 API 基础地址。也可填写站点根地址，程序会在接口不存在时尝试常用版本路径。多个端点按最低延迟选择。 |
 | API Key | **可加多个 Key**（实现多 Key 轮询，见 FAQ Q6） |
 | 高级设置 | 自定义 Header、渠道代理、参数覆盖（JSON）、自动同步、自动分组、Responses WS 模式、匹配正则、备注 |
 
@@ -492,7 +498,7 @@ Octopus 支持 **OpenAI Chat / OpenAI Responses / Anthropic** 三种格式互相
 > 汇总最常见的使用问题。
 
 ### Q1. 默认 admin/admin 登录失败？
-大概率是**装过原版、`data` 目录残留了旧数据**，旧账号密码被保留了。记得旧密码就用旧的；不记得就**清空数据目录后重新部署**。干净环境下 admin/admin 一定能登录。
+已有数据目录会保留原账号和密码。忘记密码时按 [重置管理员密码](#43-立刻改密码) 操作。
 
 ### Q2. 已经有模型了，为什么创建 Key 时说没有可用模型？
 因为**还没建分组**。octopus 里"分组名 = 可用的模型名"，**先去分组页新建一个分组**，创建 Key 时就能选到了。

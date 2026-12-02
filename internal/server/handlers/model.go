@@ -43,11 +43,15 @@ func init() {
 				Handle(updateLLMPrice),
 		).
 		AddRoute(
+			router.NewRoute("/rebuild-price", http.MethodPost).
+				Handle(rebuildLLMPrice),
+		).
+		AddRoute(
 			router.NewRoute("/last-update-time", http.MethodGet).
 				Handle(getLastUpdateTime),
 		)
 	router.NewGroupRouter("/v1").
-		Use(middleware.APIKeyAuth()).
+		Use(middleware.APIKeyAuth(true)).
 		AddRoute(
 			router.NewRoute("/models", http.MethodGet).
 				Handle(getModelList),
@@ -56,6 +60,15 @@ func init() {
 			router.NewRoute("/models/*model", http.MethodGet).
 				Handle(getModel),
 		)
+}
+
+func rebuildLLMPrice(c *gin.Context) {
+	updated, err := op.LLMRebuildPrices(c.Request.Context(), price.GetPresetPrice)
+	if err != nil {
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, modelError("model.price_rebuild_failed", "model price rebuild failed", err))
+		return
+	}
+	resp.Success(c, gin.H{"updated": updated})
 }
 
 func availableModelNames(c *gin.Context) ([]string, error) {

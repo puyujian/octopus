@@ -123,14 +123,20 @@ Open `http://your-IP:8080` in a browser. Default credentials:
 - Username: `admin`
 - Password: `admin`
 
-> ⚠️ **Login says wrong password?** Most likely you previously installed the upstream version and the `data` directory has leftover data (the old credentials were preserved).
-> Solution: Use the old password if you remember it; otherwise **clear the data directory and redeploy**. See [FAQ Q1](#q1-default-adminadmin-login-fails).
+> An existing data directory keeps its administrator account. If you forgot the password, use the reset command below.
 
 ### 4.3 Change Password Immediately
 
 After logging in, go to **Settings → Account Settings → Change Password** (you can also change the username). New password must be at least 6 characters.
 
 > Note: This project persists login secrets in the database, so changing passwords is safe.
+
+To reset a forgotten administrator password, run these commands from the Compose directory and sign in with the new password.
+
+```bash
+docker compose exec -w /app octopus /app/octopus passwd '<new-password>'
+docker compose restart octopus
+```
 
 ---
 
@@ -410,7 +416,7 @@ Key fields:
 |-------|-------------|
 | Channel Name | Custom |
 | Channel Type | OpenAI Chat / OpenAI Response / Anthropic / Gemini / Volcengine / OpenAI Embedding |
-| Base URLs | Only the base address — the program auto-appends `/chat/completions`, `/responses`, `/messages`, etc. based on type; multiple endpoints enable "lowest latency selection" |
+| Base URLs | Enter the API base URL. A site root also works when one of the common API prefixes serves the endpoint. With multiple URLs, Octopus prefers the one with the lowest latency. |
 | API Key | **Can add multiple Keys** (enabling multi-Key rotation, see FAQ Q6) |
 | Advanced Settings | Custom Headers, channel proxy, parameter override (JSON), auto-sync, auto-group, Responses WS mode, match regex, notes |
 
@@ -488,7 +494,7 @@ In Settings you can enable a **Proxy Pool** to centrally manage reusable proxy c
 > Common usage questions collected here.
 
 ### Q1. Default admin/admin login fails?
-Most likely you **previously installed the upstream version and the `data` directory has leftover data** — the old credentials were preserved. Use the old password if you remember it; otherwise **clear the data directory and redeploy**. In a clean environment, admin/admin always works.
+An existing data directory keeps its administrator credentials. If you forgot the password, follow the [administrator password reset instructions](#43-change-password-immediately).
 
 ### Q2. Models exist, but creating a Key says no available models?
 Because **you haven't created a group yet**. In Octopus, "group name = available model name". **Go to the Groups page and create a group first**, then you'll be able to select models when creating a Key.

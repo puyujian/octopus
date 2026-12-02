@@ -6,7 +6,7 @@ import { APP_VERSION, GITHUB_REPO } from '@/lib/info';
 import { useLatestInfo, useNowVersion, useUpdateCore } from '@/api/endpoints/update';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/common/Toast';
-import { isOctopusCacheName, isFontCacheName, SW_MESSAGE_TYPE } from '@/lib/sw';
+import { isOctopusCacheName, SW_MESSAGE_TYPE } from '@/lib/sw';
 
 export function SettingInfo() {
     const t = useTranslations('setting');
@@ -37,6 +37,7 @@ export function SettingInfo() {
     const hasNewVersion = isNewerVersion(latestVersion, backendNowVersion);
 
     const clearCacheAndReload = async () => {
+        const scope = new URL('./', document.baseURI);
         // 通知 Service Worker 清理缓存
         if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
             navigator.serviceWorker.controller.postMessage({ type: SW_MESSAGE_TYPE.CLEAR_CACHE });
@@ -46,14 +47,14 @@ export function SettingInfo() {
             const names = await caches.keys();
             await Promise.all(
                 names
-                    .filter((name) => isOctopusCacheName(name) && !isFontCacheName(name))
+                    .filter((name) => isOctopusCacheName(name, scope.pathname))
                     .map((name) => caches.delete(name))
             );
         }
         // 注销当前 SW，下次加载会重新注册
         if ('serviceWorker' in navigator) {
             const registrations = await navigator.serviceWorker.getRegistrations();
-            await Promise.all(registrations.map((reg) => reg.unregister()));
+            await Promise.all(registrations.filter((reg) => reg.scope === scope.href).map((reg) => reg.unregister()));
         }
         // 强制刷新（跳过缓存）
         window.location.reload();

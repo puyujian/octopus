@@ -1,5 +1,6 @@
 {
     "login": {
+        "trustDevice": "信任此裝置 30 天",
         "username": "使用者名稱",
         "usernamePlaceholder": "請輸入使用者名稱",
         "password": "密碼",
@@ -102,6 +103,14 @@
         }
     },
     "common": {
+        "share": {
+            "share": "匯出分享圖片",
+            "copy": "複製圖片",
+            "download": "下載 PNG",
+            "close": "關閉預覽",
+            "hideChannelName": "隱藏渠道名稱",
+            "failed": "匯出圖片失敗"
+        },
         "copy": {
             "success": "複製成功",
             "failed": "複製失敗",
@@ -139,6 +148,7 @@
             }
         },
         "rank": {
+            "hiddenChannel": "渠道",
             "title": "排行榜",
             "sortByCost": "金額",
             "sortByCount": "次數",
@@ -326,6 +336,8 @@
                 "import": "匯入至 {platform}"
             },
             "form": {
+                "customKey": "自訂 API Key",
+                "customKeyPlaceholder": "留空自動產生",
                 "name": "名稱",
                 "maxCost": "最大金額",
                 "maxCostPlaceholder": "請輸入金額",
@@ -429,6 +441,16 @@
             "title": "可靠性"
         },
         "syncTasks": {
+            "modelFilter": "渠道全域模型篩選",
+            "modelFilterPlaceholder": "正規表示式，可留空",
+            "rebuildPrices": {
+                "title": "依預設重建模型價格",
+                "button": "重建價格",
+                "description": "有預設的模型會恢復預設價格，包括手動修改過的價格。沒有預設的模型保留原價。",
+                "cancel": "取消",
+                "success": "已更新 {count} 筆模型價格",
+                "failed": "重建模型價格失敗"
+            },
             "title": "同步與定時任務",
             "intervalPlaceholder": "間隔（小時）",
             "last": "上次",
@@ -810,6 +832,14 @@
             "collapseFailures": "收合 {count} 則連續失敗"
         },
         "card": {
+            "running": "進行中",
+            "retrying": "重試中",
+            "cancelRequest": "取消請求",
+            "cancelling": "正在取消…",
+            "cancelRequestFailed": "無法取消這筆請求",
+            "liveSpeed": "{value} 字元/秒",
+            "uncachedInput": "未快取輸入",
+            "cacheHitRate": "快取命中率",
             "error": "錯誤",
             "errorInfo": "錯誤訊息",
             "firstToken": "首字",
@@ -942,6 +972,9 @@
             "submitting": "建立中..."
         },
         "form": {
+            "preset": "供應商預設",
+            "presetPlaceholder": "選擇預設",
+            "headerReferenceHint": "使用 {reference} 可引用用戶端請求標頭。",
             "add": "新增",
             "name": "供應源名稱",
             "type": "供應源類型",

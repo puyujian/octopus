@@ -6,7 +6,7 @@ interface LogRow {
 }
 
 function isFailed(log: RelayLog) {
-    return log.success === false || (log.success === undefined && !!log.error);
+    return !log.pending && (log.success === false || (log.success === undefined && !!log.error));
 }
 
 export function groupLogRows(logs: RelayLog[], expandedIDs: ReadonlySet<number>): LogRow[] {

@@ -1,6 +1,6 @@
 module github.com/bestruirui/octopus
 
-go 1.26.0
+go 1.26.11
 
 require (
 	github.com/QuantumNous/new-api/relaykit v0.3.10-0.20261202110333-5f56c685d471

@@ -11,7 +11,7 @@ import { logger } from '@/lib/logger';
 export interface UserLoginRequest {
     username: string;
     password: string;
-    expire: number; // token 过期时间（秒）
+    expire: number; // token 有效期（分钟），-1 表示 30 天
 }
 
 /**
@@ -150,7 +150,7 @@ if (typeof window !== 'undefined') {
  * 
  * @example
  * const login = useLogin();
- * login.mutate({ username: 'admin', password: '123456', expire: 86400 });
+ * login.mutate({ username: 'admin', password: '123456', expire: 1440 });
  * 
  * if (login.isPending) return <Loading />;
  * if (login.isError) return <Error message={login.error.message} />;

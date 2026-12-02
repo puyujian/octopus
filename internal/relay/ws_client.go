@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/bestruirui/octopus/internal/apperror"
 	"github.com/bestruirui/octopus/internal/channelroute"
 	dbmodel "github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
@@ -55,7 +57,6 @@ func HandleWSResponse(c *gin.Context) {
 	defer cancel()
 
 	apiKeyID := c.GetInt("api_key_id")
-	supportedModels := c.GetString("supported_models")
 
 	log.Debugf("ws client connected (apikey=%d)", apiKeyID)
 
@@ -98,7 +99,8 @@ func HandleWSResponse(c *gin.Context) {
 		}
 
 		var msg struct {
-			Type string `json:"type"`
+			Type     string          `json:"type"`
+			Generate json.RawMessage `json:"generate"`
 		}
 		if err := json.Unmarshal(data, &msg); err != nil {
 			writeWSError(ctx, conn, 400, "invalid_request", "Failed to parse message")
@@ -114,7 +116,22 @@ func HandleWSResponse(c *gin.Context) {
 			continue
 		}
 
-		conversationState = processWSResponseCreate(ctx, conn, data, apiKeyID, supportedModels, downstreamSessionID, headers, conversationState)
+		key, err := op.APIKeyGet(apiKeyID, ctx)
+		if err != nil {
+			writeWSError(ctx, conn, http.StatusUnauthorized, apperror.CodeAuthInvalidToken, "Invalid API key")
+			continue
+		}
+		if retryAfter, err := op.APIKeyCheck(key, string(msg.Generate) != "false"); err != nil {
+			event := wsErrorEvent(apperror.Status(err), apperror.Code(err), apperror.Message(err))
+			if retryAfter > 0 {
+				event["headers"] = map[string]string{"retry-after": strconv.Itoa(retryAfter)}
+			}
+			if err := writeWSEvent(ctx, conn, event); err != nil {
+				return
+			}
+			continue
+		}
+		conversationState = processWSResponseCreate(ctx, conn, data, apiKeyID, key.SupportedModels, downstreamSessionID, headers, conversationState)
 	}
 }
 
@@ -212,7 +229,7 @@ func processWSResponseCreate(
 		supportedModelsArray := strings.Split(supportedModels, ",")
 		found := false
 		for _, m := range supportedModelsArray {
-			if m == executionRequest.Model {
+			if strings.TrimSpace(m) == executionRequest.Model {
 				found = true
 				break
 			}
@@ -238,6 +255,10 @@ func processWSResponseCreate(
 		writeWSError(ctx, conn, status, code, err.Error())
 		return conversationState
 	}
+	turnCtx, logID, liveChars, endLog := trackRelay(ctx, apiKeyID, requestModel, req.metrics.StartTime, req.iter)
+	defer endLog()
+	req.ctx = turnCtx
+	req.metrics.logID, req.metrics.liveChars = logID, liveChars
 	req.wsSessionID, req.wsClientHeaders, req.wsReplayState = downstreamSessionID, headers, conversationState
 	if executionRequest.IsOpenAIExactReplayRequest() {
 		req.metrics.SetWSMode(dbmodel.RelayLogWSModeReplay)
@@ -259,21 +280,25 @@ func processWSResponseCreate(
 			}
 			return preferredSticky.ChannelKeyID
 		}())
-	result := runWSRelay(ctx, req, group)
+	result := runWSRelay(turnCtx, req, group)
 	if result.ResetConversation && autoRestart && !req.streamWriter.Written() {
 		log.Debugf("ws relay switching to replay (apikey=%d, request_model=%s, failed_previous_response_id=%s, reset_conversation=%t)",
 			apiKeyID, requestModel, failedPreviousResponseID, result.ResetConversation)
 		balancer.DeleteSticky(apiKeyID, requestModel)
 		replayedRequest := conversationState.BuildReplayRequest(originalRequest)
 		replayAdapter := inbound.Get(inbound.InboundTypeOpenAIResponse)
-		replayReq, replayGroup, replayErr := newWSRelayRequest(ctx, conn, replayAdapter, apiKeyID, requestModel, replayedRequest, originalRequest, preferredSticky, bodyBytes)
+		replayReq, replayGroup, replayErr := newWSRelayRequest(turnCtx, conn, replayAdapter, apiKeyID, requestModel, replayedRequest, originalRequest, preferredSticky, bodyBytes)
 		if replayErr == nil {
 			replayReq.wsSessionID, replayReq.wsClientHeaders, replayReq.wsReplayState = downstreamSessionID, headers, conversationState
 			replayReq.metrics.SetWSMode(dbmodel.RelayLogWSModeReplay)
 			replayReq.metrics.SetWSRecovery(dbmodel.RelayLogWSRecoveryReplay)
+			replayReq.metrics.logID, replayReq.metrics.liveChars = logID, liveChars
+			replayReq.metrics.StartTime = req.metrics.StartTime
+			replayReq.iter.ContinueAttempts(req.iter)
+			bindRelayProgress(logID, replayReq.iter)
 			req = replayReq
 			group = replayGroup
-			result = runWSRelay(ctx, req, group)
+			result = runWSRelay(turnCtx, req, group)
 		}
 	}
 
@@ -584,7 +609,11 @@ func finalizeWSRelay(ctx context.Context, conn *websocket.Conn, req *relayReques
 		return result
 	}
 
-	req.metrics.SaveWithChannelStats(ctx, false, result.Err, req.iter.Attempts(), false)
+	req.metrics.SaveWithChannelStats(req.ctx, false, result.Err, req.iter.Attempts(), false)
+	if errors.Is(context.Cause(req.ctx), op.ErrRelayCanceledByAdmin) {
+		writeWSError(ctx, conn, 499, "relay.request_canceled", op.ErrRelayCanceledByAdmin.Error())
+		return result
+	}
 	if result.Canceled {
 		return result
 	}
@@ -649,6 +678,12 @@ func wsRequestExplicitlyRequestsContinuation(reqBody map[string]json.RawMessage)
 }
 
 func writeWSError(ctx context.Context, conn *websocket.Conn, status int, code, message string) {
+	if err := writeWSEvent(ctx, conn, wsErrorEvent(status, code, message)); err != nil {
+		log.Debugf("ws error event write failed: %v", err)
+	}
+}
+
+func wsErrorEvent(status int, code, message string) map[string]any {
 	errorType := "invalid_request_error"
 	switch {
 	case status == http.StatusUnauthorized:
@@ -658,7 +693,7 @@ func writeWSError(ctx context.Context, conn *websocket.Conn, status int, code, m
 	case status >= http.StatusInternalServerError:
 		errorType = "server_error"
 	}
-	errEvent := map[string]interface{}{
+	return map[string]any{
 		"type":   "error",
 		"status": status,
 		"error": map[string]interface{}{
@@ -666,9 +701,6 @@ func writeWSError(ctx context.Context, conn *websocket.Conn, status int, code, m
 			"code":    code,
 			"message": message,
 		},
-	}
-	if err := writeWSEvent(ctx, conn, errEvent); err != nil {
-		log.Debugf("ws error event write failed: %v", err)
 	}
 }
 

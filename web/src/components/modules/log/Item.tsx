@@ -8,7 +8,7 @@ import JsonView from '@uiw/react-json-view';
 import { githubDarkTheme } from '@uiw/react-json-view/githubDark';
 import { githubLightTheme } from '@uiw/react-json-view/githubLight';
 import { useTheme } from 'next-themes';
-import { getLogDetail, type RelayLog, type RelayLogWSMode, type RelayLogWSExecMode, type RelayLogWSRecovery, type ChannelAttempt, type AttemptStatus, type LogSiteActionTarget as ApiLogSiteActionTarget, type LogSiteActionTargets as ApiLogSiteActionTargets } from '@/api/endpoints/log';
+import { getLogDetail, useCancelLogRequest, type RelayLog, type RelayLogWSMode, type RelayLogWSExecMode, type RelayLogWSRecovery, type ChannelAttempt, type AttemptStatus, type LogSiteActionTarget as ApiLogSiteActionTarget, type LogSiteActionTargets as ApiLogSiteActionTargets } from '@/api/endpoints/log';
 import { getModelIcon } from '@/lib/model-icons';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
@@ -156,25 +156,15 @@ function hasCacheTokens(log: RelayLog) {
         || (log.cache_write_tokens != null && log.cache_write_tokens > 0);
 }
 
-// 投影渠道命名 "站点/账号/分组-端点后缀"，Anthropic 端点后缀为 -Anthropic。
-// 仅 Anthropic 端点的 input_tokens 不含 cache_read（Anthropic 原生语义），不应做减法；
-// OpenAI/Gemini 等的 input_tokens 已含 cache_read。见 SiteModelRouteType 后缀映射。
-function isAnthropicChannel(channelName: string): boolean {
-    if (!channelName) return false;
-    return /-Anthropic$/.test(channelName);
+function getHeadlineInputTokens(log: RelayLog) {
+    return log.bill_input_tokens ?? log.input_tokens;
 }
 
-function getHeadlineInputTokens(log: RelayLog) {
-    if (!hasCacheTokens(log)) return log.input_tokens;
-    const cacheRead = log.cache_read_tokens ?? 0;
-    const cacheWrite = log.cache_write_tokens ?? 0;
-    // OpenAI 等语义：input 已含 cache_read（必然 input ≥ cache_read），减去命中得新输入；
-    // Anthropic：input 不含 cache_read，绝不减（含恢复对话等 input ≥ cache_read 的情况）；
-    // 数值兜底：input < cache_read 时即便误判为含缓存语义也不减，避免畸形上游归零。
-    const dedupedInput = !isAnthropicChannel(log.channel_name) && log.input_tokens >= cacheRead
-        ? log.input_tokens - cacheRead
-        : log.input_tokens;
-    return Math.max(0, dedupedInput + cacheWrite);
+function getCacheHitRate(log: RelayLog) {
+    const read = log.cache_read_tokens ?? 0;
+    const write = log.cache_write_tokens ?? 0;
+    const input = log.bill_input_tokens == null ? log.input_tokens : log.bill_input_tokens + read + write;
+    return input > 0 && log.cache_read_tokens != null ? `${(100 * read / input).toFixed(2)}%` : '—';
 }
 
 function getWSBadgeMeta(mode: RelayLogWSMode | null | undefined, usedWS: boolean | undefined, t: ReturnType<typeof useTranslations<'log.card'>>) {
@@ -249,6 +239,13 @@ function getWSRecoveryBadgeMeta(recovery: RelayLogWSRecovery | null | undefined,
 
 function getAttemptStatusMeta(status: AttemptStatus, t: ReturnType<typeof useTranslations<'log.card'>>) {
     switch (status) {
+        case 'running':
+            return {
+                label: t('running'),
+                badgeClassName: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+                containerClassName: 'bg-sky-500/5 border-sky-500/20',
+                messageClassName: 'text-muted-foreground border-border',
+            };
         case 'success':
             return {
                 label: t('success'),
@@ -537,6 +534,47 @@ function AttemptDisableButton({
     );
 }
 
+export function ActiveLogCard({ log }: { log: RelayLog }) {
+    const t = useTranslations('log.card');
+    const cancelRequest = useCancelLogRequest();
+    const retrying = log.attempts?.some((attempt) => attempt.status === 'failed');
+    const generatedMS = log.use_time - log.ftut;
+    const charsPerSecond = log.ftut > 0 && generatedMS > 0 && log.live_chars
+        ? (log.live_chars * 1000 / generatedMS).toFixed(1)
+        : null;
+
+    return (
+        <article className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-border bg-card px-4 py-3">
+            <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <Loader2 className="size-4 animate-spin text-sky-500" />
+                    <span className="font-semibold">{log.request_model_name}</span>
+                    <Badge variant="secondary">{t(retrying ? 'retrying' : 'running')}</Badge>
+                    {log.channel_name && <span className="text-muted-foreground">{log.channel_name}</span>}
+                </div>
+                <div className="flex flex-wrap gap-x-3 text-xs tabular-nums text-muted-foreground">
+                    <span>{t('duration')} {formatDurationCompact(log.use_time)}</span>
+                    {log.ftut > 0 && <span>{t('firstToken')} {formatDurationCompact(log.ftut)}</span>}
+                    {charsPerSecond && <span>{t('liveSpeed', { value: charsPerSecond })}</span>}
+                    {(log.total_attempts ?? 0) > 0 && <span>{log.total_attempts} {t('attempts')}</span>}
+                </div>
+            </div>
+            {log.id > 0 && (
+                <button
+                    type="button"
+                    className="shrink-0 rounded-xl border border-border px-3 py-1.5 text-sm text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                    disabled={cancelRequest.isPending || cancelRequest.isSuccess}
+                    onClick={() => cancelRequest.mutate(log.id, {
+                        onError: () => toast.error(t('cancelRequestFailed')),
+                    })}
+                >
+                    {t(cancelRequest.isSuccess ? 'cancelling' : 'cancelRequest')}
+                </button>
+            )}
+        </article>
+    );
+}
+
 export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogSiteActionTargets | null }) {
     const t = useTranslations('log.card');
     const displayActualModelName = useMemo(
@@ -691,7 +729,7 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
                                 </div>
                                 <WSModeBadge log={log} />
                             </div>
-                            <div className="grid grid-cols-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs tabular-nums text-muted-foreground">
+                            <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-[repeat(auto-fit,minmax(7.5rem,1fr))] gap-x-4 gap-y-2 text-xs tabular-nums text-muted-foreground">
                                 <div className="flex items-center gap-1.5">
                                     <Clock className="size-3.5 shrink-0" style={{ color: brandColor }} />
                                     <span>{formatTime(log.time)}</span>
@@ -711,18 +749,22 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
                                 <div className="flex items-center gap-1.5">
                                     <ArrowDownToLine className={cn('size-3.5 shrink-0', hasCacheTokens(log) ? 'text-sky-500' : 'text-green-500')} />
                                     <span className="flex items-center gap-1">
-                                        {t('input')}
+                                        {t(log.bill_input_tokens == null ? 'input' : 'uncachedInput')}
                                         <span className="tabular-nums">{getHeadlineInputTokens(log).toLocaleString()}</span>
                                         {hasCacheTokens(log) && log.cache_read_tokens != null && log.cache_read_tokens > 0 ? (
                                             <Badge
                                                 variant="secondary"
                                                 className="shrink-0 px-1.5 py-0 text-[11px] bg-sky-500/15 text-sky-600 dark:text-sky-400"
                                             >
-                                                {formatCompactTokenCount(log.cache_read_tokens)}
+                                                {t('cacheRead')} {formatCompactTokenCount(log.cache_read_tokens)}
                                             </Badge>
                                         ) : null}
                                     </span>
                                 </div>
+                                {log.cache_write_tokens != null && log.cache_write_tokens > 0 && (
+                                    <span>{t('cacheWrite')} {formatCompactTokenCount(log.cache_write_tokens)}</span>
+                                )}
+                                {log.cache_read_tokens != null && <span>{t('cacheHitRate')} {getCacheHitRate(log)}</span>}
                                 <div className="flex items-center gap-1.5">
                                     <ArrowUpFromLine className="size-3.5 shrink-0 text-purple-500" />
                                     <span>{t('output')} {log.output_tokens.toLocaleString()}</span>

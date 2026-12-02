@@ -126,6 +126,7 @@ export function CreateDialogContent() {
                     submitText={t('submit')}
                     pendingText={t('submitting')}
                     idPrefix="new-channel"
+                    showPresets
                 />
             </MorphingDialogDescription>
         </div>

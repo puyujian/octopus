@@ -102,9 +102,13 @@ func TestCodexWSPrewarmReplayAndConnectionOwnership(t *testing.T) {
 	}
 	createGroup("codex-ws", "/v1")
 	createGroup("codex-http", "/http-only/v1")
+	key := model.APIKey{Name: "codex-test", APIKey: "codex-ws-test"}
+	if err := op.APIKeyCreate(&key, ctx); err != nil {
+		t.Fatal(err)
+	}
 	router := gin.New()
 	router.GET("/v1/responses", func(c *gin.Context) {
-		c.Set("api_key_id", 2001)
+		c.Set("api_key_id", key.ID)
 		HandleWSResponse(c)
 	})
 	gateway := httptest.NewServer(router)
@@ -204,4 +208,30 @@ func TestCodexWSPrewarmReplayAndConnectionOwnership(t *testing.T) {
 	case <-testCtx.Done():
 		t.Fatal("no HTTP fallback request was observed")
 	}
+
+	request := []byte(`{"type":"response.create","model":"codex-ws","input":"next turn"}`)
+	checkStatus := func(want int) {
+		t.Helper()
+		if err := first.Write(testCtx, websocket.MessageText, request); err != nil {
+			t.Fatal(err)
+		}
+		_, raw, err := first.Read(testCtx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		event := gjson.ParseBytes(raw)
+		if event.Get("type").Str != "error" || event.Get("status").Int() != int64(want) {
+			t.Fatalf("want error %d, got %s", want, raw)
+		}
+	}
+	key.SupportedModels = "codex-http"
+	if err := op.APIKeyUpdate(&key, ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkStatus(http.StatusBadRequest)
+	key.Enabled = false
+	if err := op.APIKeyUpdate(&key, ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkStatus(http.StatusUnauthorized)
 }

@@ -73,8 +73,8 @@ func requestJSON(ctx context.Context, siteRecord *model.Site, method string, req
 	}
 	applyDefaultSiteRequestHeaders(req, body != nil)
 	for _, item := range siteRecord.CustomHeader {
-		if strings.TrimSpace(item.HeaderKey) != "" {
-			req.Header.Set(strings.TrimSpace(item.HeaderKey), item.HeaderValue)
+		if value, ok := item.ResolveValue(nil); ok && strings.TrimSpace(item.HeaderKey) != "" {
+			req.Header.Set(strings.TrimSpace(item.HeaderKey), value)
 		}
 	}
 	for key, value := range headers {

@@ -101,7 +101,7 @@ func (p *Prober) runCandidate(ctx context.Context, channel model.Channel, usedKe
 			return result
 		}
 
-		response, requestErr := httpClient.Do(request)
+		response, requestErr := helper.DoUpstreamRequest(httpClient, request, channel.GetBaseUrl())
 		if requestErr != nil {
 			result.ErrorMessage = requestErr.Error()
 			result.DurationMS = time.Since(startedAt).Milliseconds()
@@ -356,6 +356,8 @@ func applyCustomHeaders(request *http.Request, headers []model.CustomHeader) {
 		if key == "" {
 			continue
 		}
-		request.Header.Set(key, header.HeaderValue)
+		if value, ok := header.ResolveValue(nil); ok {
+			request.Header.Set(key, value)
+		}
 	}
 }

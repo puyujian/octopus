@@ -158,6 +158,9 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 	// 非流式：无法发送 SSE 注释（破坏 application/json 协议），不施加本地超时
 	hb := startEarlyHeartbeat(c, stream)
 	defer hb.Stop()
+	ctx, logID, _, endLog := trackHTTPRelay(c, apiKeyID, requestModel, metrics.StartTime, iter, hb)
+	defer endLog()
+	metrics.logID = logID
 
 	var lastErr error
 
@@ -246,6 +249,10 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		// ====== 失败 ======
 		op.ChannelKeyUpdate(usedKey)
 		span.End(model.AttemptFailed, statusCode, fwdErr.Error())
+		if isClientCancellation(ctx, fwdErr) {
+			metrics.SaveWithChannelStats(ctx, false, fwdErr, iter.Attempts(), false)
+			return
+		}
 
 		// Channel 维度统计
 		op.StatsChannelUpdate(channel.ID, model.StatsMetrics{
@@ -285,6 +292,7 @@ type imagesRelayMetrics struct {
 	RequestModel string
 	ActualModel  string
 	StartTime    time.Time
+	logID        int64
 	FirstToken   time.Time
 
 	Stats model.StatsMetrics
@@ -304,6 +312,7 @@ func newImagesRelayMetrics(apiKeyID int, requestModel string) *imagesRelayMetric
 func (m *imagesRelayMetrics) SetFirstTokenTime(t time.Time) {
 	if m.FirstToken.IsZero() {
 		m.FirstToken = t
+		op.RelayLogFirstToken(m.logID, int(t.Sub(m.StartTime).Milliseconds()))
 	}
 }
 
@@ -326,6 +335,9 @@ func (m *imagesRelayMetrics) Save(ctx context.Context, success bool, err error, 
 }
 
 func (m *imagesRelayMetrics) SaveWithChannelStats(ctx context.Context, success bool, err error, attempts []model.ChannelAttempt, updateChannelStats bool) {
+	if !success && errors.Is(context.Cause(ctx), op.ErrRelayCanceledByAdmin) {
+		err = op.ErrRelayCanceledByAdmin
+	}
 	duration := time.Since(m.StartTime)
 	ftut := int64(0)
 	if !m.FirstToken.IsZero() {
@@ -392,6 +404,7 @@ func (m *imagesRelayMetrics) saveLog(ctx context.Context, success bool, err erro
 	}
 
 	relayLog := model.RelayLog{
+		ID:               m.logID,
 		Time:             m.StartTime.Unix(),
 		RequestModelName: m.RequestModel,
 		ChannelName:      channelName,
@@ -596,32 +609,33 @@ func imagesAttempt(
 
 	var bodyReader io.Reader
 	var contentType string
+	var getBody func() (io.ReadCloser, error)
 
 	if isMultipart {
-		pr, pw := io.Pipe()
-		mw := multipart.NewWriter(pw)
-		contentType = mw.FormDataContentType()
-		bodyReader = pr
-
-		go func() {
-			src, err := bc.NewReader()
+		header := multipart.NewWriter(io.Discard)
+		contentType = header.FormDataContentType()
+		getBody = func() (io.ReadCloser, error) {
+			source, err := bc.NewReader()
 			if err != nil {
-				_ = pw.CloseWithError(err)
-				return
+				return nil, err
 			}
-			defer src.Close()
-
-			if err := copyMultipartReplaceModel(src, boundary, mw, actualModel); err != nil {
-				_ = pw.CloseWithError(err)
-				return
-			}
-			// 先关闭 multipart.Writer 写入结束 boundary，再关闭 pipe writer
-			if err := mw.Close(); err != nil {
-				_ = pw.CloseWithError(err)
-				return
-			}
-			_ = pw.Close()
-		}()
+			reader, writer := io.Pipe()
+			form := multipart.NewWriter(writer)
+			_ = form.SetBoundary(header.Boundary())
+			go func() {
+				defer source.Close()
+				err := copyMultipartReplaceModel(source, boundary, form, actualModel)
+				if err == nil {
+					err = form.Close()
+				}
+				_ = writer.CloseWithError(err)
+			}()
+			return reader, nil
+		}
+		bodyReader, err = getBody()
+		if err != nil {
+			return 0, false, nil, "", err
+		}
 	} else {
 		// JSON：仅改写 model 字段，其余保持不变
 		// 注意：每次尝试都重新 marshal 生成 body，确保可重试重建
@@ -646,7 +660,9 @@ func imagesAttempt(
 		return 0, false, nil, "", fmt.Errorf("failed to create request: %w", err)
 	}
 	req.URL = parsedURL
-	req.Method = http.MethodPost
+	if getBody != nil {
+		req.GetBody = getBody
+	}
 
 	// Header 透传：复制下游 header，过滤 hop-by-hop 与鉴权相关
 	copyHeadersToUpstream(req, c, channel, channelKey, contentType, stream)
@@ -657,7 +673,7 @@ func imagesAttempt(
 		return 0, false, nil, "", err
 	}
 
-	respUp, err := httpClient.Do(req)
+	respUp, err := helper.DoUpstreamRequest(httpClient, req, baseURL)
 	if err != nil {
 		return 0, false, nil, "", fmt.Errorf("failed to send request: %w", err)
 	}
@@ -710,8 +726,11 @@ func copyHeadersToUpstream(req *http.Request, c *gin.Context, channel *model.Cha
 	}
 
 	if len(channel.CustomHeader) > 0 {
+		lookup := clientHeaderLookup(c.Request.Header)
 		for _, h := range channel.CustomHeader {
-			req.Header.Set(h.HeaderKey, h.HeaderValue)
+			if value, ok := h.ResolveValue(lookup); ok {
+				req.Header.Set(h.HeaderKey, value)
+			}
 		}
 	}
 }

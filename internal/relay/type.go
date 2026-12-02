@@ -60,6 +60,19 @@ var hopByHopHeaders = map[string]bool{
 	"x-cluster-client-ip": true,
 }
 
+func clientHeaderLookup(headers http.Header) func(string) string {
+	return func(name string) string {
+		if !shouldProxyUpstreamWSHeader(name) {
+			return ""
+		}
+		switch strings.ToLower(name) {
+		case "cookie", "x-goog-api-key":
+			return ""
+		}
+		return headers.Get(name)
+	}
+}
+
 // StreamWriter abstracts writing responses to the client (HTTP SSE or WebSocket).
 type StreamWriter interface {
 	Write(data []byte) (int, error)

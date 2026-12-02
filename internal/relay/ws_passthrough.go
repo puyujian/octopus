@@ -207,6 +207,7 @@ func (ra *relayAttempt) handleWSPassthroughStream(ctx context.Context, pc *poole
 			continue
 		}
 
+		ra.metrics.countOutputText(data)
 		event := gjson.ParseBytes(data)
 		kind := event.Get("type").Str
 		observeWSPassthroughEvent(stats, data)

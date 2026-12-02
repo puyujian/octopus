@@ -12,7 +12,7 @@ import (
 
 func init() {
 	router.NewGroupRouter("/v1").
-		Use(middleware.APIKeyAuth()).
+		Use(middleware.APIKeyAuth(true)).
 		Use(middleware.RequireJSON()).
 		AddRoute(
 			router.NewRoute("/chat/completions", http.MethodPost).
@@ -37,7 +37,7 @@ func init() {
 
 	// WebSocket route for /v1/responses (no RequireJSON middleware)
 	router.NewGroupRouter("/v1").
-		Use(middleware.APIKeyAuth()).
+		Use(middleware.APIKeyAuth(false)).
 		AddRoute(
 			router.NewRoute("/responses", http.MethodGet).
 				Handle(wsResponse),

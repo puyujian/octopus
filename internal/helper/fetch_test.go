@@ -4,12 +4,53 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/transformer/outbound"
 )
+
+func TestFetchModelsFindsCompatibleListUnderSiteRoot(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/gateway/api/v1/models" && r.Header.Get("Authorization") == "Bearer test-key" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"keep-one"},{"id":"ignore-two"}]}`))
+			return
+		}
+		if r.URL.Path == "/gateway/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	filter := "^keep-"
+	models, err := FetchModels(context.Background(), model.Channel{
+		Type: outbound.OutboundTypeAnthropic, BaseUrls: []model.BaseUrl{{URL: server.URL + "/gateway"}},
+		Keys: []model.ChannelKey{{Enabled: true, ChannelKey: "test-key"}}, MatchRegex: &filter,
+	})
+	if err != nil || !reflect.DeepEqual(models, []string{"keep-one"}) {
+		t.Fatalf("models = %v, error = %v", models, err)
+	}
+}
+
+func TestFetchModelsKeepsConfiguredErrorWhenFallbackListsAreEmpty(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer server.Close()
+	models, err := FetchModels(context.Background(), model.Channel{
+		Type: outbound.OutboundTypeOpenAIChat, BaseUrls: []model.BaseUrl{{URL: server.URL}},
+	})
+	if err == nil || len(models) != 0 || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("models = %v, error = %v", models, err)
+	}
+}
 
 func TestFetchModelsUsesBrowserHeadersAndSummarizesHTMLError(t *testing.T) {
 	observedUserAgent := ""

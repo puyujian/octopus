@@ -78,7 +78,7 @@ interface APIKeyFormProps {
     apiKey?: APIKey;
     isPending: boolean;
     submitLabel: string;
-    onSubmit: (data: Omit<APIKey, 'id' | 'api_key'>) => void;
+    onSubmit: (data: Omit<APIKey, 'id' | 'api_key'> & { api_key?: string }) => void;
     onClose: () => void;
 }
 
@@ -94,6 +94,7 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
         max_rpm: apiKey?.max_rpm,
         supported_models: apiKey?.supported_models,
     }));
+    const [customKey, setCustomKey] = useState('');
     const [maxCostInput, setMaxCostInput] = useState(() =>
         apiKey?.max_cost != null ? String(apiKey.max_cost) : ''
     );
@@ -188,8 +189,8 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
     const handleSubmit = useCallback((e: React.FormEvent) => {
         e.preventDefault();
         if (!form.name.trim()) return;
-        onSubmit(form);
-    }, [form, onSubmit]);
+        onSubmit(apiKey || !customKey.trim() ? form : { ...form, api_key: customKey.trim() });
+    }, [apiKey, customKey, form, onSubmit]);
 
     return (
         <form onSubmit={handleSubmit} className="grid gap-2">
@@ -205,6 +206,15 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
                 />
             </label>
 
+            {!apiKey && (
+                <label className="grid gap-1 text-xs text-muted-foreground">
+                    {t('apiKey.form.customKey')}
+                    <Input type="password" autoComplete="off" value={customKey}
+                        onChange={(event) => setCustomKey(event.target.value)} disabled={isPending}
+                        placeholder={t('apiKey.form.customKeyPlaceholder')}
+                    />
+                </label>
+            )}
             <div className="grid gap-1 text-xs text-muted-foreground">
                 {t('apiKey.form.maxCost')}
                 <div className="flex items-center gap-2">
@@ -411,7 +421,7 @@ function APIKeyFormOverlay({
     apiKey?: APIKey;
     isPending: boolean;
     submitLabel: string;
-    onSubmit: (data: Omit<APIKey, 'id' | 'api_key'>) => void;
+    onSubmit: (data: Omit<APIKey, 'id' | 'api_key'> & { api_key?: string }) => void;
     onClose: () => void;
 }) {
     return (
@@ -701,7 +711,7 @@ function APIKeyPanelBase({
 
     const disabledHeaderActions = createAPIKey.isPending || isAdding || !!viewingStats || !!editingKey || !!exportingKey;
 
-    const handleCreate = useCallback((data: Omit<APIKey, 'id' | 'api_key'>) => {
+    const handleCreate = useCallback((data: Omit<APIKey, 'id' | 'api_key'> & { api_key?: string }) => {
         createAPIKey.mutate(data, {
             onSuccess: () => {
                 toast.success(t('apiKey.toast.createSuccess'));

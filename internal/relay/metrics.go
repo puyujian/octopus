@@ -3,7 +3,10 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bestruirui/octopus/internal/conf"
 	"github.com/bestruirui/octopus/internal/model"
@@ -12,10 +15,13 @@ import (
 	transformerModel "github.com/bestruirui/octopus/internal/transformer/model"
 	"github.com/bestruirui/octopus/internal/utils/log"
 	"github.com/bestruirui/octopus/internal/utils/tokenizer"
+	"github.com/tidwall/gjson"
 )
 
 // RelayMetrics 负责最终的日志收集与持久化
 type RelayMetrics struct {
+	logID        int64
+	liveChars    *atomic.Int64
 	APIKeyID     int
 	RequestModel string
 	StartTime    time.Time
@@ -55,6 +61,38 @@ func NewRelayMetrics(apiKeyID int, requestModel string, rawBody []byte, req *tra
 
 func (m *RelayMetrics) SetFirstTokenTime(t time.Time) {
 	m.FirstTokenTime = t
+	op.RelayLogFirstToken(m.logID, int(t.Sub(m.StartTime).Milliseconds()))
+}
+
+func (m *RelayMetrics) countOutputText(data []byte) {
+	if m.liveChars == nil {
+		return
+	}
+	event := gjson.ParseBytes(data)
+	count := 0
+	switch event.Get("type").Str {
+	case "response.output_text.delta":
+		count = utf8.RuneCountInString(event.Get("delta").Str)
+	case "content_block_delta":
+		count = utf8.RuneCountInString(event.Get("delta.text").Str)
+	default:
+		event.Get("choices").ForEach(func(_, choice gjson.Result) bool {
+			count += utf8.RuneCountInString(choice.Get("delta.content").Str)
+			return true
+		})
+		event.Get("candidates").ForEach(func(_, candidate gjson.Result) bool {
+			candidate.Get("content.parts").ForEach(func(_, part gjson.Result) bool {
+				if !part.Get("thought").Bool() {
+					count += utf8.RuneCountInString(part.Get("text").Str)
+				}
+				return true
+			})
+			return true
+		})
+	}
+	if count > 0 {
+		m.liveChars.Add(int64(count))
+	}
 }
 
 func (m *RelayMetrics) SetTransportRequestPayload(payload []byte, modelName string) {
@@ -134,6 +172,9 @@ func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attemp
 }
 
 func (m *RelayMetrics) SaveWithChannelStats(ctx context.Context, success bool, err error, attempts []model.ChannelAttempt, updateChannelStats bool) {
+	if !success && errors.Is(context.Cause(ctx), op.ErrRelayCanceledByAdmin) {
+		err = op.ErrRelayCanceledByAdmin
+	}
 	duration := time.Since(m.StartTime)
 	ftut := int64(0)
 	if !m.FirstTokenTime.IsZero() {
@@ -234,6 +275,7 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 	}
 
 	relayLog := model.RelayLog{
+		ID:               m.logID,
 		Time:             m.StartTime.Unix(),
 		RequestModelName: m.RequestModel,
 		ChannelName:      channelName,

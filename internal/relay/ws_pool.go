@@ -481,11 +481,14 @@ func buildUpstreamWSHeaders(clientHeaders http.Header, channel *dbmodel.Channel,
 		headers["User-Agent"] = values[:1]
 	}
 	if channel != nil {
+		lookup := clientHeaderLookup(clientHeaders)
 		for _, header := range channel.CustomHeader {
 			if strings.TrimSpace(header.HeaderKey) == "" {
 				continue
 			}
-			headers.Set(header.HeaderKey, header.HeaderValue)
+			if value, ok := header.ResolveValue(lookup); ok {
+				headers.Set(header.HeaderKey, value)
+			}
 		}
 	}
 	headers.Set("Authorization", "Bearer "+key)
@@ -616,7 +619,7 @@ func buildWSURL(baseUrl string) (string, error) {
 		parsed.Scheme = "wss"
 	}
 
-	parsed.Path = parsed.Path + "/responses"
+	parsed.Path += helper.LearnedAPIPrefix(baseUrl, "/responses") + "/responses"
 	return parsed.String(), nil
 }
 

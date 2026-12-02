@@ -12,6 +12,7 @@ export interface Setting {
 }
 
 export const SettingKey = {
+    ModelFilter: 'model_filter',
     ProxyURL: 'proxy_url',
     StatsSaveInterval: 'stats_save_interval',
     ModelInfoUpdateInterval: 'model_info_update_interval',

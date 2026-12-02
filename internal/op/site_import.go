@@ -51,22 +51,23 @@ type metAPIImportAccountData struct {
 }
 
 var supportedImportPlatforms = map[string]model.SitePlatform{
-	"new-api":   model.SitePlatformNewAPI,
-	"newapi":    model.SitePlatformNewAPI,
-	"one-api":   model.SitePlatformOneAPI,
-	"oneapi":    model.SitePlatformOneAPI,
-	"anyrouter": model.SitePlatformAnyRouter,
-	"one-hub":   model.SitePlatformOneHub,
-	"onehub":    model.SitePlatformOneHub,
-	"done-hub":  model.SitePlatformDoneHub,
-	"donehub":   model.SitePlatformDoneHub,
-	"sub2api":   model.SitePlatformSub2API,
-	"openai":    model.SitePlatformAPI,
-	"anthropic": model.SitePlatformAPI,
-	"claude":    model.SitePlatformAPI,
-	"google":    model.SitePlatformAPI,
-	"gemini":    model.SitePlatformAPI,
-	"api":       model.SitePlatformAPI,
+	"new-api":     model.SitePlatformNewAPI,
+	"newapi":      model.SitePlatformNewAPI,
+	"one-api":     model.SitePlatformOneAPI,
+	"oneapi":      model.SitePlatformOneAPI,
+	"anyrouter":   model.SitePlatformAnyRouter,
+	"agentrouter": model.SitePlatformAgentRouter,
+	"one-hub":     model.SitePlatformOneHub,
+	"onehub":      model.SitePlatformOneHub,
+	"done-hub":    model.SitePlatformDoneHub,
+	"donehub":     model.SitePlatformDoneHub,
+	"sub2api":     model.SitePlatformSub2API,
+	"openai":      model.SitePlatformAPI,
+	"anthropic":   model.SitePlatformAPI,
+	"claude":      model.SitePlatformAPI,
+	"google":      model.SitePlatformAPI,
+	"gemini":      model.SitePlatformAPI,
+	"api":         model.SitePlatformAPI,
 }
 
 var unsupportedImportHints = []string{
@@ -1121,6 +1122,8 @@ func detectSupportedPlatform(values ...any) (model.SitePlatform, bool) {
 		strings.Contains(combined, "googleapis.com/v1beta/openai"),
 		strings.Contains(combined, "gemini.google.com"):
 		return model.SitePlatformAPI, false
+	case strings.Contains(combined, "agentrouter"), strings.Contains(combined, "agent router"):
+		return model.SitePlatformAgentRouter, false
 	case strings.Contains(combined, "anyrouter"):
 		return model.SitePlatformAnyRouter, false
 	case strings.Contains(combined, "donehub"), strings.Contains(combined, "done-hub"):

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 /**
  * 尝试状态
  */
-export type AttemptStatus = 'success' | 'failed' | 'circuit_break' | 'skipped';
+export type AttemptStatus = 'success' | 'failed' | 'circuit_break' | 'skipped' | 'running';
 
 export type RelayLogWSMode = 'fresh' | 'continuation' | 'replay';
 
@@ -55,6 +55,8 @@ export interface LogSiteActionTargets {
 
 export interface RelayLog {
     id: number;
+    pending?: boolean;
+    live_chars?: number;
     time: number;                // 时间戳
     request_model_name: string;  // 请求模型名称
     request_api_key_name?: string; // 请求使用的 API Key 名称
@@ -226,6 +228,12 @@ export function useLogSiteActionTargets(ids: number[], enabled = true) {
     });
 }
 
+export function useCancelLogRequest() {
+    return useMutation({
+        mutationFn: (id: number) => apiClient.post<null>(`/api/v1/log/cancel/${id}`, {}),
+    });
+}
+
 export function useClearLogs() {
     const queryClient = useQueryClient();
 
@@ -263,6 +271,7 @@ export function useLogs(options: UseLogsOptions = {}) {
     const streamEnabled = mode === 'stream';
 
     const [isConnected, setIsConnected] = useState(false);
+    const [activeLogs, setActiveLogs] = useState<RelayLog[]>([]);
     const [error, setError] = useState<Error | null>(null);
     const eventSourceRef = useRef<EventSource | null>(null);
 
@@ -370,9 +379,18 @@ export function useLogs(options: UseLogsOptions = {}) {
                     }
                 };
 
+                eventSource.addEventListener('active', (event: MessageEvent<string>) => {
+                    try {
+                        setActiveLogs(JSON.parse(event.data));
+                    } catch (e) {
+                        logger.error('解析进行中请求失败:', e);
+                    }
+                });
+
                 eventSource.onmessage = (event) => {
                     try {
                         const log: RelayLog = JSON.parse(event.data);
+                        setActiveLogs((active) => active.filter((item) => item.id !== log.id));
                         queryClient.setQueryData(
                             logsInfiniteQueryKey(pageSize, filters),
                             (old: InfiniteData<CursorPage, LogCursor | null> | undefined) => {
@@ -399,6 +417,7 @@ export function useLogs(options: UseLogsOptions = {}) {
 
                 eventSource.onerror = () => {
                     setIsConnected(false);
+                    setActiveLogs([]);
                     setError(new Error('SSE 连接断开'));
                     eventSource.close();
                     eventSourceRef.current = null;
@@ -420,6 +439,7 @@ export function useLogs(options: UseLogsOptions = {}) {
             eventSourceRef.current?.close();
             eventSourceRef.current = null;
             setIsConnected(false);
+            setActiveLogs([]);
         };
     }, [pageSize, filters, queryClient, streamEnabled]);
 
@@ -429,6 +449,7 @@ export function useLogs(options: UseLogsOptions = {}) {
 
     return {
         logs,
+        activeLogs: streamEnabled ? activeLogs : [],
         isConnected: streamEnabled && isConnected,
         error: streamEnabled ? error : null,
         hasMore: !!logsQuery.hasNextPage,

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
     Trash2,
     CheckCircle2,
@@ -28,8 +28,10 @@ import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { useJumpStore } from '@/stores/jump';
 import { ChannelModelHealthPanel } from './ModelHealth';
+import { ShareImageButton } from '@/components/common/ShareImagePreview';
 
 export function CardContent({ channel, stats }: { channel: Channel; stats: StatsMetricsFormatted }) {
+    const shareStatsRef = useRef<HTMLDivElement>(null);
     const { setIsOpen } = useMorphingDialog();
     const updateChannel = useUpdateChannel();
     const deleteChannel = useDeleteChannel();
@@ -225,6 +227,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                             {channel.name}
                         </h2>
                     </div>
+                    {currentView === 'viewing' && <ShareImageButton target={shareStatsRef} />}
                     <MorphingDialogClose
                         className="relative right-0 top-0 grid size-10 shrink-0 place-items-center rounded-full hover:bg-muted"
                         variants={{
@@ -269,40 +272,44 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         ) : null}
                                     </section>
                                 ) : null}
-                                <dl className="grid gap-3 grid-cols-1 sm:grid-cols-3">
-                                    <div className="rounded-2xl border bg-linear-to-br from-chart-1/10 to-chart-1/5 p-3 sm:p-4">
-                                        <dt className="flex items-center gap-2 mb-2 text-xs font-medium text-muted-foreground">
-                                            <Activity className="size-4 text-chart-1" />
-                                            {t('metrics.totalRequests')}
-                                        </dt>
-                                        <dd className="text-xl sm:text-2xl font-bold text-chart-1">
-                                            {stats.request_count.formatted.value}
-                                            <span className="text-xs font-normal ml-1 text-muted-foreground">{stats.request_count.formatted.unit}</span>
-                                        </dd>
-                                    </div>
+                                <div ref={shareStatsRef} className="space-y-3 rounded-2xl bg-card p-3">
+                                    <p className="text-sm font-semibold">{channel.name}</p>
+                                    <dl className="grid gap-3 grid-cols-1 sm:grid-cols-3">
+                                        <div className="rounded-2xl border bg-linear-to-br from-chart-1/10 to-chart-1/5 p-3 sm:p-4">
+                                            <dt className="flex items-center gap-2 mb-2 text-xs font-medium text-muted-foreground">
+                                                <Activity className="size-4 text-chart-1" />
+                                                {t('metrics.totalRequests')}
+                                            </dt>
+                                            <dd className="text-xl sm:text-2xl font-bold text-chart-1">
+                                                {stats.request_count.formatted.value}
+                                                <span className="text-xs font-normal ml-1 text-muted-foreground">{stats.request_count.formatted.unit}</span>
+                                            </dd>
+                                        </div>
 
-                                    <div className="rounded-2xl border bg-linear-to-br from-chart-3/10 to-chart-3/5 p-3 sm:p-4">
-                                        <dt className="flex items-center gap-2 mb-2 text-xs font-medium text-muted-foreground">
-                                            <FileText className="size-4 text-chart-3" />
-                                            {t('metrics.totalToken')}
-                                        </dt>
-                                        <dd className="text-xl sm:text-2xl font-bold text-chart-3">
-                                            {stats.total_token.formatted.value}
-                                            <span className="text-xs font-normal ml-1 text-muted-foreground">{stats.total_token.formatted.unit}</span>
-                                        </dd>
-                                    </div>
+                                        <div className="rounded-2xl border bg-linear-to-br from-chart-3/10 to-chart-3/5 p-3 sm:p-4">
+                                            <dt className="flex items-center gap-2 mb-2 text-xs font-medium text-muted-foreground">
+                                                <FileText className="size-4 text-chart-3" />
+                                                {t('metrics.totalToken')}
+                                            </dt>
+                                            <dd className="text-xl sm:text-2xl font-bold text-chart-3">
+                                                {stats.total_token.formatted.value}
+                                                <span className="text-xs font-normal ml-1 text-muted-foreground">{stats.total_token.formatted.unit}</span>
+                                            </dd>
+                                        </div>
 
-                                    <div className="rounded-2xl border bg-linear-to-br from-chart-5/10 to-chart-5/5 p-3 sm:p-4">
-                                        <dt className="flex items-center gap-2 mb-2 text-xs font-medium text-muted-foreground">
-                                            <DollarSign className="size-4 text-chart-5" />
-                                            {t('metrics.totalCost')}
-                                        </dt>
-                                        <dd className="text-xl sm:text-2xl font-bold text-chart-5">
-                                            {stats.total_cost.formatted.value}
-                                            <span className="text-xs font-normal ml-1 text-muted-foreground">{stats.total_cost.formatted.unit}</span>
-                                        </dd>
-                                    </div>
-                                </dl>
+                                        <div className="rounded-2xl border bg-linear-to-br from-chart-5/10 to-chart-5/5 p-3 sm:p-4">
+                                            <dt className="flex items-center gap-2 mb-2 text-xs font-medium text-muted-foreground">
+                                                <DollarSign className="size-4 text-chart-5" />
+                                                {t('metrics.totalCost')}
+                                            </dt>
+                                            <dd className="text-xl sm:text-2xl font-bold text-chart-5">
+                                                {stats.total_cost.formatted.value}
+                                                <span className="text-xs font-normal ml-1 text-muted-foreground">{stats.total_cost.formatted.unit}</span>
+                                            </dd>
+                                        </div>
+                                    </dl>
+
+                                </div>
 
                                 <ChannelModelHealthPanel
                                     channelId={channel.id}

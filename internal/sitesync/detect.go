@@ -16,6 +16,7 @@ var urlPlatformHints = []struct {
 	platform         model.SitePlatform
 	defaultRouteType model.SiteModelRouteType
 }{
+	{"agentrouter", model.SitePlatformAgentRouter, model.SiteModelRouteTypeOpenAIChat},
 	{"api.openai.com", model.SitePlatformAPI, model.SiteModelRouteTypeOpenAIChat},
 	{"api.anthropic.com", model.SitePlatformAPI, model.SiteModelRouteTypeAnthropic},
 	{"anthropic.com/v1", model.SitePlatformAPI, model.SiteModelRouteTypeAnthropic},
@@ -28,6 +29,8 @@ var titlePlatformHints = []struct {
 	platform model.SitePlatform
 }{
 	{"anyrouter", model.SitePlatformAnyRouter},
+	{"agent router", model.SitePlatformAgentRouter},
+	{"agentrouter", model.SitePlatformAgentRouter},
 	{"done hub", model.SitePlatformDoneHub},
 	{"donehub", model.SitePlatformDoneHub},
 	{"one hub", model.SitePlatformOneHub},

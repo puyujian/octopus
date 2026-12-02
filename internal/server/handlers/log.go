@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bestruirui/octopus/internal/op"
 	"github.com/bestruirui/octopus/internal/server/middleware"
@@ -34,6 +35,10 @@ func init() {
 		AddRoute(
 			router.NewRoute("/clear", http.MethodDelete).
 				Handle(clearLog),
+		).
+		AddRoute(
+			router.NewRoute("/cancel/:id", http.MethodPost).
+				Handle(cancelLogRequest),
 		).
 		AddRoute(
 			router.NewRoute("/stream-token", http.MethodGet).
@@ -260,6 +265,19 @@ func clearLog(c *gin.Context) {
 	resp.Success(c, nil)
 }
 
+func cancelLogRequest(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		resp.InvalidParam(c)
+		return
+	}
+	if !op.RelayLogCancel(id) {
+		resp.Error(c, http.StatusNotFound, "request is no longer running")
+		return
+	}
+	resp.Success(c, nil)
+}
+
 func getStreamToken(c *gin.Context) {
 	token, err := op.RelayLogStreamTokenCreate()
 	if err != nil {
@@ -292,11 +310,37 @@ func streamLog(c *gin.Context) {
 	c.Writer.Flush()
 
 	ctx := c.Request.Context()
+	progressTicker := time.NewTicker(time.Second)
+	defer progressTicker.Stop()
+	hadActive := false
+	writeActive := func() bool {
+		active := op.RelayLogActive()
+		if len(active) == 0 && !hadActive {
+			return true
+		}
+		hadActive = len(active) > 0
+		data, err := json.Marshal(active)
+		if err != nil {
+			return false
+		}
+		if _, err := fmt.Fprintf(c.Writer, "event: active\ndata: %s\n\n", data); err != nil {
+			return false
+		}
+		c.Writer.Flush()
+		return true
+	}
+	if !writeActive() {
+		return
+	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-progressTicker.C:
+			if !writeActive() {
+				return
+			}
 		case log, ok := <-logChan:
 			if !ok {
 				return
@@ -305,7 +349,9 @@ func streamLog(c *gin.Context) {
 			if err != nil {
 				continue
 			}
-			c.Writer.Write([]byte(fmt.Sprintf("data: %s\n\n", data)))
+			if _, err := fmt.Fprintf(c.Writer, "data: %s\n\n", data); err != nil {
+				return
+			}
 			c.Writer.Flush()
 		}
 	}

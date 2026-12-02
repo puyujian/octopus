@@ -3,6 +3,7 @@ package auth
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"math/big"
 	"sync"
 	"time"
@@ -48,6 +49,9 @@ func getJWTSecret() []byte {
 }
 
 func GenerateJWTToken(expiresMin int) (string, string, error) {
+	if expiresMin < -1 {
+		return "", "", errors.New("invalid token lifetime")
+	}
 	now := time.Now()
 	claims := &jwt.RegisteredClaims{
 		IssuedAt:  jwt.NewNumericDate(now),

@@ -190,6 +190,14 @@ export function useUpdateModelPrice() {
     });
 }
 
+export function useRebuildModelPrices() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: () => apiClient.post<{ updated: number }>('/api/v1/model/rebuild-price', {}),
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['models'] }),
+    });
+}
+
 /**
  * 获取 LLM 模型价格最后更新时间 Hook
  * 

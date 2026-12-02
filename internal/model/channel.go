@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -173,6 +174,25 @@ type BaseUrl struct {
 type CustomHeader struct {
 	HeaderKey   string `json:"header_key"`
 	HeaderValue string `json:"header_value"`
+}
+
+var clientHeaderPlaceholder = regexp.MustCompile(`\{client_header:([^}]+)\}`)
+
+func (h CustomHeader) ResolveValue(clientHeader func(string) string) (string, bool) {
+	if !clientHeaderPlaceholder.MatchString(h.HeaderValue) {
+		return h.HeaderValue, true
+	}
+	if clientHeader == nil {
+		return "", false
+	}
+	available := true
+	value := clientHeaderPlaceholder.ReplaceAllStringFunc(h.HeaderValue, func(placeholder string) string {
+		name := strings.TrimSpace(placeholder[len("{client_header:") : len(placeholder)-1])
+		resolved := clientHeader(name)
+		available = available && resolved != ""
+		return resolved
+	})
+	return value, available
 }
 
 type ChannelKey struct {

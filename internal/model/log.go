@@ -8,6 +8,7 @@ const (
 	AttemptFailed       AttemptStatus = "failed"        // 转发失败
 	AttemptCircuitBreak AttemptStatus = "circuit_break" // 熔断跳过
 	AttemptSkipped      AttemptStatus = "skipped"       // 其他原因跳过（禁用、无Key、类型不兼容等）
+	AttemptRunning      AttemptStatus = "running"
 )
 
 // ChannelAttempt 记录单次渠道尝试的决策和结果
@@ -79,6 +80,8 @@ type RelayLog struct {
 	WSExecMode           *RelayLogWSExecMode `json:"ws_exec_mode,omitempty"`                   // 上游 WebSocket 事件处理方式
 	WSRecovery           *RelayLogWSRecovery `json:"ws_recovery,omitempty"`                    // 本次请求触发的恢复动作
 	TPS                  *float64            `json:"tps,omitempty" gorm:"-"`                   // 生成阶段 Token/s，按现有耗时字段动态计算
+	Pending              bool                `json:"pending,omitempty" gorm:"-"`
+	LiveChars            int                 `json:"live_chars,omitempty" gorm:"-"`
 }
 
 // PopulateDerivedMetrics calculates values that can be derived from persisted

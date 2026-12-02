@@ -8,13 +8,17 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
+	"github.com/bestruirui/octopus/internal/db"
 	"github.com/bestruirui/octopus/internal/model"
+	"github.com/bestruirui/octopus/internal/utils/log"
 )
 
 const anyRouterUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
@@ -148,6 +152,7 @@ func checkinAnyRouter(ctx context.Context, siteRecord *model.Site, account *mode
 	if alternateUserID > 0 {
 		result, message = anyRouterTryCheckinWithCookies(ctx, siteRecord, account, accessToken, alternateUserID)
 		if result != nil {
+			rememberPlatformUserID(ctx, account, alternateUserID)
 			return result, accessToken, nil
 		}
 	}
@@ -169,7 +174,13 @@ func resolveAnyRouterManagedAccessToken(ctx context.Context, siteRecord *model.S
 	if account.CredentialType != model.SiteCredentialTypeUsernamePassword {
 		return "", fmt.Errorf("managed access token is not available for credential type %s", account.CredentialType)
 	}
+	_, token, err := anyRouterLogin(ctx, siteRecord, account)
+	return token, err
+}
 
+// anyRouterLogin 用账号密码登录，payload 非 nil 即登录成功。第二个返回值可当 access token 用
+// （响应里的 token，没有则是 session cookie），登录成功但两者都没有时返回 token missing 错误。
+func anyRouterLogin(ctx context.Context, siteRecord *model.Site, account *model.SiteAccount) (map[string]any, string, error) {
 	payload, cookieHeader, err := anyRouterRequestJSONWithCookies(
 		ctx,
 		siteRecord,
@@ -180,13 +191,13 @@ func resolveAnyRouterManagedAccessToken(ctx context.Context, siteRecord *model.S
 		account,
 	)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	if payload == nil {
-		return "", fmt.Errorf("shield challenge blocked login")
+		return nil, "", fmt.Errorf("shield challenge blocked login")
 	}
 	if !jsonBool(payload["success"]) {
-		return "", newSiteLoginFailedError(firstNonEmptyString(anyRouterExtractResponseMessage(payload), "login failed"))
+		return nil, "", newSiteLoginFailedError(firstNonEmptyString(anyRouterExtractResponseMessage(payload), "login failed"))
 	}
 
 	for _, candidate := range []string{
@@ -199,13 +210,13 @@ func resolveAnyRouterManagedAccessToken(ctx context.Context, siteRecord *model.S
 		jsonString(nestedValue(payload, "data", "accessToken")),
 	} {
 		if strings.TrimSpace(candidate) != "" {
-			return strings.TrimSpace(candidate), nil
+			return payload, strings.TrimSpace(candidate), nil
 		}
 	}
 	if anyRouterHasUsableSessionCookie(cookieHeader) {
-		return cookieHeader, nil
+		return payload, cookieHeader, nil
 	}
-	return "", newSiteLoginTokenMissingError()
+	return payload, "", newSiteLoginTokenMissingError()
 }
 
 func fetchAnyRouterManagementTokens(ctx context.Context, siteRecord *model.Site, account *model.SiteAccount, accessToken string, userID int) ([]model.SiteToken, error) {
@@ -405,7 +416,11 @@ func anyRouterShouldFallbackToCookieCheckin(message string) bool {
 		strings.Contains(text, "未提供")
 }
 
-func anyRouterDiscoverUserID(ctx context.Context, siteRecord *model.Site, account *model.SiteAccount, accessToken string) (int, error) {
+func anyRouterDiscoverUserID(ctx context.Context, siteRecord *model.Site, account *model.SiteAccount, accessToken string) (userID int, err error) {
+	if stored := firstManagedPlatformUserID(account); stored > 0 {
+		return stored, nil
+	}
+	defer func() { rememberPlatformUserID(ctx, account, userID) }()
 	if jwtID := anyRouterTryDecodeJWTUserID(accessToken); jwtID > 0 {
 		if ok, _ := anyRouterTestBearerUserID(ctx, siteRecord, account, accessToken, jwtID); ok {
 			return jwtID, nil
@@ -444,6 +459,18 @@ func anyRouterDiscoverUserID(ctx context.Context, siteRecord *model.Site, accoun
 	}
 
 	return 0, nil
+}
+
+func rememberPlatformUserID(ctx context.Context, account *model.SiteAccount, userID int) {
+	if userID <= 0 || account == nil || firstManagedPlatformUserID(account) == userID {
+		return
+	}
+	rememberManagedPlatformUserID(userID, account)
+	if account.ID > 0 && db.GetDB() != nil {
+		if err := db.GetDB().WithContext(ctx).Model(&model.SiteAccount{}).Where("id = ?", account.ID).Update("platform_user_id", userID).Error; err != nil {
+			log.Warnf("save platform user id for site account %d: %v", account.ID, err)
+		}
+	}
 }
 
 func anyRouterTestBearerUserID(ctx context.Context, siteRecord *model.Site, account *model.SiteAccount, accessToken string, userID int) (bool, error) {
@@ -776,8 +803,8 @@ func anyRouterRequestJSONWithCookies(ctx context.Context, siteRecord *model.Site
 		mergedHeaders["Content-Type"] = "application/json"
 	}
 	for _, item := range siteRecord.CustomHeader {
-		if strings.TrimSpace(item.HeaderKey) != "" {
-			mergedHeaders[strings.TrimSpace(item.HeaderKey)] = item.HeaderValue
+		if value, ok := item.ResolveValue(nil); ok && strings.TrimSpace(item.HeaderKey) != "" {
+			mergedHeaders[strings.TrimSpace(item.HeaderKey)] = value
 		}
 	}
 	for key, value := range headers {
@@ -788,6 +815,21 @@ func anyRouterRequestJSONWithCookies(ctx context.Context, siteRecord *model.Site
 
 	cookieHeader := firstNonEmptyString(mergedHeaders["Cookie"], mergedHeaders["cookie"])
 	delete(mergedHeaders, "cookie")
+	parsedURL, _ := url.Parse(requestURL)
+	var shieldKey anyRouterShieldKey
+	if parsedURL != nil && siteRecord.Platform == model.SitePlatformAnyRouter {
+		shieldKey.host = parsedURL.Host
+		mode, id := resolveSiteAccountProxy(siteRecord, accounts...)
+		shieldKey.proxyMode = mode
+		if id != nil {
+			shieldKey.proxyID = *id
+		}
+		if cached, ok := anyRouterShieldCookies.Load(shieldKey); ok {
+			for name, value := range cached.(map[string]string) {
+				cookieHeader = anyRouterUpsertCookie(cookieHeader, name, value)
+			}
+		}
+	}
 	if cookieHeader != "" {
 		mergedHeaders["Cookie"] = cookieHeader
 	}
@@ -823,6 +865,9 @@ func anyRouterRequestJSONWithCookies(ctx context.Context, siteRecord *model.Site
 		}
 
 		if payload, ok := anyRouterParseJSONObject(bodyBytes); ok {
+			if shieldKey.host != "" {
+				cacheAnyRouterShieldCookies(shieldKey, cookieHeader)
+			}
 			return payload, cookieHeader, nil
 		}
 
@@ -839,10 +884,32 @@ func anyRouterRequestJSONWithCookies(ctx context.Context, siteRecord *model.Site
 			return nil, cookieHeader, nil
 		}
 
+		anyRouterShieldCookies.Delete(shieldKey)
 		return nil, cookieHeader, anyRouterFormatHTTPError(resp.StatusCode, resp.Header, text)
 	}
 
 	return nil, cookieHeader, nil
+}
+
+type anyRouterShieldKey struct {
+	host      string
+	proxyMode model.ProxyUsageMode
+	proxyID   int
+}
+
+var anyRouterShieldCookies sync.Map
+
+func cacheAnyRouterShieldCookies(key anyRouterShieldKey, cookies string) {
+	subset := make(map[string]string, 3)
+	for _, pair := range strings.Split(cookies, ";") {
+		name, value, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		if ok && (name == "acw_tc" || name == "cdn_sec_tc" || name == "acw_sc__v2") {
+			subset[name] = value
+		}
+	}
+	if len(subset) > 0 {
+		anyRouterShieldCookies.Store(key, subset)
+	}
 }
 
 func anyRouterParseJSONObject(body []byte) (map[string]any, bool) {

@@ -208,7 +208,7 @@ func fetchModel(c *gin.Context) {
 	}
 	models, err := helper.FetchModels(c.Request.Context(), request)
 	if err != nil {
-		resp.ErrorWithAppError(c, http.StatusInternalServerError, channelError(codeChannelFetchModelsFailed, "channel fetch models failed", err))
+		resp.ErrorWithCode(c, http.StatusBadGateway, codeChannelFetchModelsFailed, err.Error())
 		return
 	}
 	resp.Success(c, models)

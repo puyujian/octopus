@@ -28,7 +28,7 @@ export function ServiceWorkerRegister() {
         navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
 
         navigator.serviceWorker
-            .register('/sw.js', { scope: '/' })
+            .register('./sw.js', { scope: './' })
             .then((registration) => {
                 // If an update is already waiting, activate it immediately.
                 if (registration.waiting) {

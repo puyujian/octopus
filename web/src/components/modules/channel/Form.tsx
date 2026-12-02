@@ -15,6 +15,7 @@ import { toast } from '@/components/common/Toast';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { RefreshCw, X, Plus } from 'lucide-react';
+import { channelPresets } from './presets';
 
 export interface ChannelKeyFormItem {
     id?: number;
@@ -57,6 +58,7 @@ export interface ChannelFormProps {
     cancelText?: string;
     idPrefix?: string;
     stickyActions?: boolean;
+    showPresets?: boolean;
 }
 
 import {
@@ -77,6 +79,7 @@ export function ChannelForm({
     cancelText,
     idPrefix = 'channel',
     stickyActions = false,
+    showPresets = false,
 }: ChannelFormProps) {
     const t = useTranslations('channel.form');
 
@@ -200,7 +203,7 @@ export function ChannelForm({
                     }
                 },
                 onError: (error) => {
-                    const errorMessage = error instanceof Error ? error.message : String(error);
+                    const errorMessage = (error as { rawMessage?: string; message?: string })?.rawMessage ?? error.message;
                     toast.error(t('modelRefreshFailed'), { description: errorMessage });
                 },
             }
@@ -288,6 +291,30 @@ export function ChannelForm({
     return (
         <form onSubmit={onSubmit} className={stickyActions ? 'flex h-full min-h-0 flex-col' : 'space-y-4 px-1 pb-2'}>
             <div className={stickyActions ? 'min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-1 pb-4' : 'space-y-4'}>
+            {showPresets && (
+                <div className="space-y-2">
+                    <label htmlFor={`${idPrefix}-preset`} className="text-sm font-medium">{t('preset')}</label>
+                    <Select onValueChange={(value) => {
+                        const preset = channelPresets.find((item) => item.name === value);
+                        if (!preset) return;
+                        onFormDataChange({
+                            ...formData,
+                            name: formData.name || preset.name,
+                            type: preset.type,
+                            base_urls: [{ url: preset.url, delay: 0 }, ...formData.base_urls.slice(1)],
+                        });
+                    }}>
+                        <SelectTrigger id={`${idPrefix}-preset`} className="w-full rounded-xl">
+                            <SelectValue placeholder={t('presetPlaceholder')} />
+                        </SelectTrigger>
+                        <SelectContent className="rounded-xl">
+                            {channelPresets.map((preset) => (
+                                <SelectItem key={preset.name} value={preset.name}>{preset.name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                     <label htmlFor={`${idPrefix}-name`} className="text-sm font-medium text-card-foreground">
@@ -647,6 +674,9 @@ export function ChannelForm({
                                     {t('customHeaderAdd')}
                                 </Button>
                             </div>
+                            <p className="text-xs text-muted-foreground">
+                                {t('headerReferenceHint', { reference: '{client_header:User-Agent}' })}
+                            </p>
                             <div className="space-y-2">
                                 {(formData.custom_header ?? []).map((h, idx) => (
                                     <div key={`hdr-${idx}`} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">

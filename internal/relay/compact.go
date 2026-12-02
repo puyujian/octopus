@@ -88,6 +88,9 @@ func HandleResponsesCompact(c *gin.Context) {
 
 	metricsReq := &transformerModel.InternalLLMRequest{Model: requestModel, RawRequest: body}
 	metrics := NewRelayMetrics(apiKeyID, requestModel, body, metricsReq)
+	_, logID, _, endLog := trackHTTPRelay(c, apiKeyID, requestModel, metrics.StartTime, iter, nil)
+	defer endLog()
+	metrics.logID = logID
 
 	var lastErr error
 	var lastStatusCode int
@@ -171,6 +174,10 @@ func HandleResponsesCompact(c *gin.Context) {
 			}
 
 			statusCode, retryAfter, attemptErr = forwardResponsesCompact(c, metrics, iter, channel, usedKey, body, group.ParamOverride)
+			if isClientCancellation(c.Request.Context(), attemptErr) && attemptErr != nil {
+				metrics.SaveWithChannelStats(c.Request.Context(), false, attemptErr, iter.Attempts(), false)
+				return
+			}
 			if attemptErr == nil {
 				success = true
 				break
@@ -309,11 +316,14 @@ func copyProxyHeaders(src http.Header, channel *dbmodel.Channel, dst http.Header
 			dst.Add(key, value)
 		}
 	}
+	lookup := clientHeaderLookup(src)
 	for _, header := range channel.CustomHeader {
 		if strings.EqualFold(header.HeaderKey, "Content-Type") {
 			continue
 		}
-		dst.Set(header.HeaderKey, header.HeaderValue)
+		if value, ok := header.ResolveValue(lookup); ok {
+			dst.Set(header.HeaderKey, value)
+		}
 	}
 	// 防止 Go 默认 User-Agent 泄露到上游
 	if dst.Get("User-Agent") == "" {
@@ -338,7 +348,7 @@ func sendCompactRequest(channel *dbmodel.Channel, req *http.Request) (*http.Resp
 	if err != nil {
 		return nil, err
 	}
-	return httpClient.Do(req)
+	return helper.DoUpstreamRequest(httpClient, req, channel.GetBaseUrl())
 }
 
 func compactResponseToInternalResponse(resp *responsesCompactResponse) *transformerModel.InternalLLMResponse {

@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { useLogin } from "@/api/endpoints/user"
 import { useAPIKeyLogin } from "@/api/endpoints/apikey"
 import Logo from "@/components/modules/logo"
@@ -27,6 +28,7 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
   const [mode, setMode] = useState<LoginMode>('user')
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
+  const [trustDevice, setTrustDevice] = useState(false)
   const [apiKey, setApiKey] = useState("")
   const [error, setError] = useState<string | null>(null)
 
@@ -42,7 +44,7 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
         await loginMutation.mutateAsync({
           username,
           password,
-          expire: 86400,
+          expire: trustDevice ? -1 : 24 * 60,
         })
       } else {
         await apiKeyLoginMutation.mutateAsync(apiKey)
@@ -127,6 +129,10 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
                     disabled={isPending}
                   />
                 </Field>
+                <label htmlFor="login-trust-device" className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+                  {t('trustDevice')}
+                  <Switch id="login-trust-device" checked={trustDevice} onCheckedChange={setTrustDevice} disabled={isPending} />
+                </label>
               </TabsContent>
               <TabsContent value="apikey">
                 <Field>

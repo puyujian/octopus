@@ -20,6 +20,7 @@ type Iterator struct {
 	// 内嵌追踪
 	attempts []model.ChannelAttempt
 	count    int
+	OnChange func([]model.ChannelAttempt)
 }
 
 type iteratorCandidate struct {
@@ -196,7 +197,7 @@ func (it *Iterator) SkipCircuitBreak(channelID, channelKeyID int, channelName st
 // StartAttempt 开始一次真实转发尝试，返回 Span 用于记录结果
 func (it *Iterator) StartAttempt(channelID int, key model.ChannelKey, channelName string) *AttemptSpan {
 	it.count++
-	return &AttemptSpan{
+	span := &AttemptSpan{
 		attempt: model.ChannelAttempt{
 			ChannelID:    channelID,
 			ChannelKeyID: key.ID,
@@ -209,11 +210,23 @@ func (it *Iterator) StartAttempt(channelID int, key model.ChannelKey, channelNam
 		startTime: time.Now(),
 		iter:      it,
 	}
+	if it.OnChange != nil {
+		snapshot := slices.Clone(it.attempts)
+		running := span.attempt
+		running.Status = model.AttemptRunning
+		it.OnChange(append(snapshot, running))
+	}
+	return span
 }
 
 // Attempts 返回所有决策记录（交给日志模块持久化）
 func (it *Iterator) Attempts() []model.ChannelAttempt {
 	return it.attempts
+}
+
+func (it *Iterator) ContinueAttempts(previous *Iterator) {
+	it.attempts = slices.Clone(previous.attempts)
+	it.count = previous.count
 }
 
 // RecordFollowup includes real upstream continuation calls in request history.
@@ -222,6 +235,9 @@ func (it *Iterator) RecordFollowup(attempt model.ChannelAttempt) {
 	attempt.AttemptNum = it.count
 	attempt.Sticky = it.IsSticky()
 	it.attempts = append(it.attempts, attempt)
+	if it.OnChange != nil {
+		it.OnChange(slices.Clone(it.attempts))
+	}
 }
 
 // AttemptSpan 管理单次通道尝试的生命周期（计时、状态、结果）
@@ -242,6 +258,9 @@ func (s *AttemptSpan) End(status model.AttemptStatus, statusCode int, msg string
 	s.attempt.Duration = int(time.Since(s.startTime).Milliseconds())
 	s.attempt.Msg = msg
 	s.iter.attempts = append(s.iter.attempts, s.attempt)
+	if s.attempt.Status != model.AttemptSuccess && s.iter.OnChange != nil {
+		s.iter.OnChange(slices.Clone(s.iter.attempts))
+	}
 }
 
 // Duration 返回从开始到现在的耗时

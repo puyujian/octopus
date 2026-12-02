@@ -1,5 +1,6 @@
 {
     "login": {
+        "trustDevice": "信任此设备 30 天",
         "username": "用户名",
         "usernamePlaceholder": "请输入用户名",
         "password": "密码",
@@ -102,6 +103,14 @@
         }
     },
     "common": {
+        "share": {
+            "share": "导出分享图",
+            "copy": "复制图片",
+            "download": "下载 PNG",
+            "close": "关闭预览",
+            "hideChannelName": "隐藏渠道名称",
+            "failed": "导出图片失败"
+        },
         "copy": {
             "success": "复制成功",
             "failed": "复制失败",
@@ -139,6 +148,7 @@
             }
         },
         "rank": {
+            "hiddenChannel": "渠道",
             "title": "排行榜",
             "sortByCost": "金额",
             "sortByCount": "次数",
@@ -326,6 +336,8 @@
                 "import": "导入到 {platform}"
             },
             "form": {
+                "customKey": "自定义 API Key",
+                "customKeyPlaceholder": "留空自动生成",
                 "name": "名称",
                 "maxCost": "最大金额",
                 "maxCostPlaceholder": "请输入金额",
@@ -429,6 +441,16 @@
             "title": "可靠性"
         },
         "syncTasks": {
+            "modelFilter": "渠道全局模型过滤",
+            "modelFilterPlaceholder": "正则表达式，可留空",
+            "rebuildPrices": {
+                "title": "按预设重建模型价格",
+                "button": "重建价格",
+                "description": "有预设的模型会恢复预设价格，包括手动修改过的价格。无预设的模型保留原价。",
+                "cancel": "取消",
+                "success": "已更新 {count} 条模型价格",
+                "failed": "重建模型价格失败"
+            },
             "title": "同步与定时任务",
             "intervalPlaceholder": "间隔（小时）",
             "last": "上次",
@@ -810,6 +832,14 @@
             "collapseFailures": "收起 {count} 条连续失败"
         },
         "card": {
+            "running": "进行中",
+            "retrying": "重试中",
+            "cancelRequest": "取消请求",
+            "cancelling": "正在取消…",
+            "cancelRequestFailed": "无法取消这条请求",
+            "liveSpeed": "{value} 字符/秒",
+            "uncachedInput": "未缓存输入",
+            "cacheHitRate": "缓存命中率",
             "error": "错误",
             "errorInfo": "错误信息",
             "firstToken": "首字",
@@ -942,6 +972,9 @@
             "submitting": "创建中..."
         },
         "form": {
+            "preset": "供应商预设",
+            "presetPlaceholder": "选择预设",
+            "headerReferenceHint": "使用 {reference} 可引用客户端请求头。",
             "add": "添加",
             "name": "渠道名称",
             "type": "渠道类型",

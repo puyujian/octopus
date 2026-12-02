@@ -87,13 +87,37 @@ func TestConvertToInternalRequestGroupsParallelFunctionCalls(t *testing.T) {
 	}
 }
 
+func TestResponsesStructuredNativeToolArgumentsRemainRaw(t *testing.T) {
+	body := []byte(`{
+		"model":"gpt-4o",
+		"input":[
+			{"role":"user","content":"find tools"},
+			{"type":"tool_search_call","call_id":"call_search","execution":"client","arguments":{"query":"lookup","limit":2}}
+		]
+	}`)
+	req, err := (&ResponseInbound{}).TransformRequest(t.Context(), body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []struct {
+		Execution string          `json:"execution"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(req.OpenAIRawInputItems(), &items); err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 || items[1].Execution != "client" || string(items[1].Arguments) != `{"query":"lookup","limit":2}` {
+		t.Fatalf("raw tool history was changed: %s", req.OpenAIRawInputItems())
+	}
+}
+
 func TestResponsesParallelFunctionCallsProduceValidChatWireOrder(t *testing.T) {
 	body := []byte(`{
 		"model":"gpt-4o",
 		"input":[
 			{"type":"message","role":"user","content":[{"type":"input_text","text":"run both"}]},
 			{"type":"function_call","call_id":"call_a","name":"first","arguments":"{}"},
-			{"type":"function_call","call_id":"call_b","name":"second","arguments":"{}"},
+			{"type":"function_call","call_id":"call_b","name":"second","arguments":{"limit":2}},
 			{"type":"function_call_output","call_id":"call_a","output":"ok-a"},
 			{"type":"function_call_output","call_id":"call_b","output":"ok-b"}
 		],
@@ -120,7 +144,10 @@ func TestResponsesParallelFunctionCallsProduceValidChatWireOrder(t *testing.T) {
 			Role       string `json:"role"`
 			ToolCallID string `json:"tool_call_id"`
 			ToolCalls  []struct {
-				ID string `json:"id"`
+				ID       string `json:"id"`
+				Function struct {
+					Arguments string `json:"arguments"`
+				} `json:"function"`
 			} `json:"tool_calls"`
 		} `json:"messages"`
 	}
@@ -132,6 +159,9 @@ func TestResponsesParallelFunctionCallsProduceValidChatWireOrder(t *testing.T) {
 	}
 	if payload.Messages[1].Role != "assistant" || len(payload.Messages[1].ToolCalls) != 2 {
 		t.Fatalf("expected grouped assistant tool calls on the wire, got %#v", payload.Messages[1])
+	}
+	if args := payload.Messages[1].ToolCalls[1].Function.Arguments; args != `{"limit":2}` {
+		t.Fatalf("object arguments were not converted to Chat JSON text: %q", args)
 	}
 	if payload.Messages[1].ToolCalls[0].ID != "call_a" || payload.Messages[1].ToolCalls[1].ID != "call_b" {
 		t.Fatalf("unexpected wire tool calls: %#v", payload.Messages[1].ToolCalls)

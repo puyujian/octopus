@@ -192,11 +192,11 @@ func fetchRemoteTokensForAutoCompletion(ctx context.Context, siteRecord *model.S
 		if err != nil {
 			return nil, err
 		}
-		payload, err := requestJSONWithManagedAccessToken(ctx, siteRecord, http.MethodGet, buildSiteURL(siteRecord.BaseURL, "/api/token/?p=0&size=100"), nil, accessToken, account)
+		items, err := fetchManagedTokenItems(ctx, siteRecord, account, accessToken)
 		if err != nil {
 			return nil, err
 		}
-		return parseRemoteTokensForAutoCompletion(payload), nil
+		return parseRemoteTokensForAutoCompletion(map[string]any{"data": items}), nil
 
 	case model.SitePlatformAnyRouter:
 		accessToken, err := resolveAnyRouterManagedAccessToken(ctx, siteRecord, account)

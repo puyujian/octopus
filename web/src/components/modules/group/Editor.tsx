@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Check, ChevronDownIcon, Plus, Search, Sparkles, Trash2, List } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import * as AccordionPrimitive from '@radix-ui/react-accordion';
@@ -264,12 +264,14 @@ function ModelPickerSection({
     onAdd,
     onAutoAdd,
     autoAddDisabled,
+    className,
 }: {
     modelChannels: LLMChannel[];
     selectedMembers: SelectedMember[];
     onAdd: (channel: LLMChannel) => void;
     onAutoAdd: () => void;
     autoAddDisabled: boolean;
+    className?: string;
 }) {
     const t = useTranslations('group');
     const [searchKeyword, setSearchKeyword] = useState('');
@@ -313,7 +315,7 @@ function ModelPickerSection({
         .join(' / ');
 
     return (
-        <div className="rounded-xl border border-border/50 bg-muted/30 flex flex-col min-h-0 flex-1 overflow-hidden">
+        <div className={cn('rounded-xl border border-border/50 bg-muted/30 flex flex-col min-h-0 flex-1 overflow-hidden', className)}>
             <div className="flex items-center gap-2 px-3 py-2 border-b border-border/30 bg-muted/50">
                 <span className="min-w-0 shrink-0 text-sm font-medium text-foreground">
                     {t('form.addItem')}
@@ -434,6 +436,7 @@ function SortSection({
     removingIds,
     showWeight,
     onClear,
+    className,
 }: {
     members: SelectedMember[];
     onReorder: (members: SelectedMember[]) => void;
@@ -442,11 +445,12 @@ function SortSection({
     removingIds: Set<string>;
     showWeight: boolean;
     onClear: () => void;
+    className?: string;
 }) {
     const t = useTranslations('group');
 
     return (
-        <div className="rounded-xl border border-border/50 bg-muted/30 flex flex-col min-h-0 flex-1 overflow-hidden">
+        <div className={cn('rounded-xl border border-border/50 bg-muted/30 flex flex-col min-h-0 flex-1 overflow-hidden', className)}>
             <div className="flex items-center justify-between px-3 py-2 border-b border-border/30 bg-muted/50">
                 <span className="text-sm font-medium text-foreground">
                     {t('form.items')}
@@ -482,6 +486,7 @@ function SortSection({
                     removingIds={removingIds}
                     showWeight={showWeight}
                     showConfirmDelete={false}
+                    showMoveToEnds
                 />
             </div>
         </div>
@@ -523,7 +528,13 @@ export function GroupEditor({
     const [maxRetries, setMaxRetries] = useState<number>(initial?.max_retries ?? 3);
     const [selectedMembers, setSelectedMembers] = useState<SelectedMember[]>(initial?.members ?? []);
     const [removingIds, setRemovingIds] = useState<Set<string>>(new Set());
-    const [mobileTab, setMobileTab] = useState<string>('picker');
+    const [mobileTab, setMobileTab] = useState<'picker' | 'sort'>('picker');
+    const memberPanelRef = useRef<HTMLDivElement>(null);
+
+    const showMobileTab = (tab: typeof mobileTab) => {
+        setMobileTab(tab);
+        memberPanelRef.current?.scrollIntoView({ block: 'nearest' });
+    };
 
     const groupKey = normalizeKey(groupName);
     const regexKey = matchRegex.trim();
@@ -945,12 +956,12 @@ export function GroupEditor({
                     </div>
 
                     <div className="flex-none min-h-0 md:flex-1">
-                        {/* Mobile: Tab switch */}
-                        <div className="flex h-[min(55vh,32rem)] min-h-[20rem] flex-col md:hidden">
-                            <div className="flex p-1 bg-muted rounded-xl mb-2 shrink-0 gap-1">
+                        <div ref={memberPanelRef} className="flex h-[min(55dvh,32rem)] min-h-[20rem] flex-col md:grid md:h-full md:min-h-0 md:grid-cols-2 md:gap-4">
+                            <div className="flex p-1 bg-muted rounded-xl mb-2 shrink-0 gap-1 md:hidden">
                                 <button
                                     type="button"
-                                    onClick={() => setMobileTab('picker')}
+                                    onClick={() => showMobileTab('picker')}
+                                    aria-pressed={mobileTab === 'picker'}
                                     className={cn(
                                         'flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs rounded-lg transition-colors',
                                         mobileTab === 'picker' ? 'bg-background shadow-sm font-medium' : 'text-muted-foreground'
@@ -961,7 +972,8 @@ export function GroupEditor({
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => setMobileTab('sort')}
+                                    onClick={() => showMobileTab('sort')}
+                                    aria-pressed={mobileTab === 'sort'}
                                     className={cn(
                                         'flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs rounded-lg transition-colors',
                                         mobileTab === 'sort' ? 'bg-background shadow-sm font-medium' : 'text-muted-foreground'
@@ -976,32 +988,8 @@ export function GroupEditor({
                                     )}
                                 </button>
                             </div>
-                            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                                {mobileTab === 'picker' ? (
-                                    <ModelPickerSection
-                                        modelChannels={modelChannels}
-                                        selectedMembers={selectedMembers}
-                                        onAdd={handleAddMember}
-                                        onAutoAdd={handleAutoAdd}
-                                        autoAddDisabled={autoAddDisabled}
-                                    />
-                                ) : (
-                                    <SortSection
-                                        members={selectedMembers}
-                                        onReorder={setSelectedMembers}
-                                        onRemove={handleRemoveMember}
-                                        onWeightChange={handleWeightChange}
-                                        removingIds={removingIds}
-                                        showWeight={mode === 4}
-                                        onClear={handleClearMembers}
-                                    />
-                                )}
-                            </div>
-                        </div>
-
-                        {/* Desktop: side-by-side */}
-                        <div className="hidden md:grid md:grid-cols-2 gap-4 h-full min-h-0">
                             <ModelPickerSection
+                                className={mobileTab !== 'picker' ? 'max-md:hidden' : undefined}
                                 modelChannels={modelChannels}
                                 selectedMembers={selectedMembers}
                                 onAdd={handleAddMember}
@@ -1009,6 +997,7 @@ export function GroupEditor({
                                 autoAddDisabled={autoAddDisabled}
                             />
                             <SortSection
+                                className={mobileTab !== 'sort' ? 'max-md:hidden' : undefined}
                                 members={selectedMembers}
                                 onReorder={setSelectedMembers}
                                 onRemove={handleRemoveMember}

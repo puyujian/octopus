@@ -1,12 +1,35 @@
 package channelroute
 
 import (
+	"net/http"
 	"testing"
 
 	dbmodel "github.com/bestruirui/octopus/internal/model"
 	transformermodel "github.com/bestruirui/octopus/internal/transformer/model"
 	"github.com/bestruirui/octopus/internal/transformer/outbound"
 )
+
+func TestDetectMismatchEmptyEndpointResponse(t *testing.T) {
+	for _, tc := range []struct {
+		status  int
+		message string
+		want    bool
+	}{
+		{http.StatusNotFound, "", true},
+		{http.StatusNotFound, "upstream error: 404", true},
+		{http.StatusNotFound, "upstream error: 404: ", true},
+		{http.StatusNotFound, "channel CPA failed: upstream error: 404: ", true},
+		{http.StatusMethodNotAllowed, "upstream error: 405: \n", true},
+		{http.StatusNotFound, `upstream error: 404: {"error":{"message":"unknown model"}}`, false},
+		{http.StatusForbidden, "upstream error: 403: ", false},
+		{http.StatusBadGateway, "", false},
+	} {
+		_, hasSuggested, mismatch := DetectMismatch(tc.status, tc.message)
+		if hasSuggested || mismatch != tc.want {
+			t.Fatalf("DetectMismatch(%d, %q) = suggested %t, mismatch %t; want false, %t", tc.status, tc.message, hasSuggested, mismatch, tc.want)
+		}
+	}
+}
 
 func TestResolveAutoRoutePriority(t *testing.T) {
 	channel := dbmodel.Channel{

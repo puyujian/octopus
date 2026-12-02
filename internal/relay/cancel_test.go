@@ -12,8 +12,14 @@ func TestIsClientCancellationMatchesWrappedRequestErrors(t *testing.T) {
 	if !isClientCancellation(ctx, fmt.Errorf("failed to send request: %w", context.Canceled)) {
 		t.Fatalf("expected wrapped context.Canceled to be treated as client cancellation")
 	}
-	if !isClientCancellation(ctx, fmt.Errorf("failed to send request: %w", context.DeadlineExceeded)) {
-		t.Fatalf("expected wrapped context.DeadlineExceeded to be treated as client cancellation")
+	upstreamTimeout := fmt.Errorf("failed to send request: %w", context.DeadlineExceeded)
+	if isClientCancellation(ctx, upstreamTimeout) {
+		t.Fatal("an upstream timeout with a live request context should allow failover")
+	}
+	expired, cancel := context.WithTimeout(ctx, 0)
+	defer cancel()
+	if !isClientCancellation(expired, upstreamTimeout) {
+		t.Fatal("an expired request context should stop failover")
 	}
 }
 
@@ -32,12 +38,10 @@ func TestIsClientCancellationIgnoresOrdinaryErrors(t *testing.T) {
 	}
 }
 
-func TestIsClientCancellationIgnoresLocalRelayBudgetTimeout(t *testing.T) {
-	ctx, cancel := context.WithTimeoutCause(context.Background(), 0, errLocalRelayBudgetExceeded)
-	defer cancel()
-
-	<-ctx.Done()
+func TestIsClientCancellationIgnoresFirstTokenTimeout(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(errFirstTokenTimeout)
 	if isClientCancellation(ctx, contextError(ctx)) {
-		t.Fatalf("expected local relay budget timeout to not be treated as client cancellation")
+		t.Fatal("a first-token timeout should allow a retry on another channel")
 	}
 }

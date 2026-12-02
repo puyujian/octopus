@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLogs, useLogSiteActionTargets, type LogKeywordMode, type LogKeywordScope } from '@/api/endpoints/log';
 import { LogCard, type LogSiteActionTargets } from './Item';
-import { Loader2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Loader2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
 import { useSearchStore } from '@/components/modules/toolbar';
 import { useToolbarViewOptionsStore } from '@/components/modules/toolbar/view-options-store';
 import { useLogUIStore } from './ui-store';
+import { groupLogRows } from './stack';
 
 type LogFilters = {
     keyword: string;
@@ -82,7 +83,20 @@ export function Log() {
     const loadMore = liveLogsQuery.loadMore;
     const warning = liveLogsQuery.warning;
 
-    const logIDs = useMemo(() => logs.map((log) => log.id), [logs]);
+    const [expandedLogIDs, setExpandedLogIDs] = useState<ReadonlySet<number>>(() => new Set());
+    const rows = useMemo(() => groupLogRows(logs, expandedLogIDs), [logs, expandedLogIDs]);
+    const toggleStack = useCallback((ids: number[], expanded: boolean) => {
+        setExpandedLogIDs((current) => {
+            const next = new Set(current);
+            for (const id of ids) {
+                if (expanded) next.delete(id);
+                else next.add(id);
+            }
+            return next;
+        });
+    }, []);
+
+    const logIDs = useMemo(() => rows.map(({ log }) => log.id), [rows]);
     const siteActionTargetsQuery = useLogSiteActionTargets(logIDs, logs.length > 0);
     const siteActionTargets = useMemo(() => {
         const next = new Map<number, LogSiteActionTargets>();
@@ -126,7 +140,18 @@ export function Log() {
         if (hasMore) {
             return (
                 <div className="flex justify-center py-4">
-                    <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                    {isLoadingMore ? (
+                        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                    ) : (
+                        <button
+                            type="button"
+                            disabled={!canLoadMore}
+                            onClick={handleReachEnd}
+                            className="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                        >
+                            {t('list.loadMore')}
+                        </button>
+                    )}
                 </div>
             );
         }
@@ -138,7 +163,7 @@ export function Log() {
             );
         }
         return null;
-    }, [hasMore, logs.length, t]);
+    }, [canLoadMore, handleReachEnd, hasMore, isLoadingMore, logs.length, t]);
 
     return (
         <div className="flex h-full min-h-0 flex-col gap-3">
@@ -149,13 +174,28 @@ export function Log() {
             ) : null}
             <div className="relative min-h-0 flex-1">
                 <VirtualizedGrid
-                    items={logs}
+                    items={rows}
                     layout="list"
                     columns={{ default: 1 }}
                     estimateItemHeight={80}
                     overscan={8}
-                    getItemKey={(log) => `log-${log.id}`}
-                    renderItem={(log) => <LogCard log={log} siteTargets={siteActionTargets.get(log.id) ?? null} />}
+                    getItemKey={({ log }) => `log-${log.id}`}
+                    renderItem={({ log, stack }) => (
+                        <div className="min-w-0">
+                            <LogCard log={log} siteTargets={siteActionTargets.get(log.id) ?? null} />
+                            {stack && (
+                                <button
+                                    type="button"
+                                    aria-expanded={stack.expanded}
+                                    onClick={() => toggleStack(stack.ids, stack.expanded)}
+                                    className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                                >
+                                    {stack.expanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                                    {t(stack.expanded ? 'list.collapseFailures' : 'list.expandFailures', { count: stack.ids.length })}
+                                </button>
+                            )}
+                        </div>
+                    )}
                     footer={footer}
                     onReachEnd={handleReachEnd}
                     reachEndEnabled={canLoadMore}

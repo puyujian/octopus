@@ -24,7 +24,6 @@ import (
 var maxSSEEventSize = 32 * 1024 * 1024
 
 const wsWriteTimeout = 10 * time.Second
-const wsPassthroughDrainTimeout = 5 * time.Second
 
 func init() {
 	if raw := strings.TrimSpace(os.Getenv(strings.ToUpper(conf.APP_NAME) + "_RELAY_MAX_SSE_EVENT_SIZE")); raw != "" {
@@ -95,6 +94,9 @@ type relayRequest struct {
 	groupSessionTTL    int
 	groupParamOverride *string
 	iter               *balancer.Iterator
+	wsSessionID        string
+	wsClientHeaders    http.Header
+	wsReplayState      *wsConversationState
 
 	// rawBody 保存客户端原始请求 body，用于同格式（如 Anthropic→Anthropic）直通转发时
 	// 绕过内部模型来回转换，以保证 beta 字段、内容块顺序、thinking 签名等完全透传。
@@ -127,6 +129,7 @@ type relayAttempt struct {
 	usedKey              dbmodel.ChannelKey
 	firstTokenTimeOutSec int
 	firstTokenBudget     *firstTokenBudget
+	relayKit             *relayKitConversion
 	retryAfter           time.Duration // forward() 提取后暂存
 	agentContinuations   []dbmodel.ChannelAttempt
 }

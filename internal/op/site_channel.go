@@ -193,7 +193,7 @@ func buildSiteChannelGroups(ctx context.Context, site model.Site, account model.
 		if model.NormalizeSiteTokenValueStatus(token.ValueStatus, token.Token) == model.SiteTokenValueStatusMaskedPending {
 			group.MaskedPendingKeyCount++
 		}
-		if token.Enabled && model.IsReadySiteToken(token) && !model.IsMaskedSiteTokenValue(token.Token) {
+		if token.Enabled && !token.UpstreamDisabled && model.IsReadySiteToken(token) && !model.IsMaskedSiteTokenValue(token.Token) {
 			group.EnabledKeyCount++
 		}
 		var lastSyncAt *int64
@@ -203,7 +203,7 @@ func buildSiteChannelGroups(ctx context.Context, site model.Site, account model.
 		}
 		group.SourceKeys = append(group.SourceKeys, model.SiteSourceKey{
 			ID:          token.ID,
-			Enabled:     token.Enabled,
+			Enabled:     token.Enabled && !token.UpstreamDisabled,
 			Token:       token.Token,
 			TokenMasked: maskProjectedChannelKey(token.Token),
 			Name:        token.Name,
@@ -735,7 +735,7 @@ func siteGroupHasReadyTokenTx(tx *gorm.DB, accountID int, groupKey string) (bool
 		return false, err
 	}
 	for _, token := range tokens {
-		if token.Enabled && model.IsReadySiteToken(token) && !model.IsMaskedSiteTokenValue(token.Token) {
+		if token.Enabled && !token.UpstreamDisabled && model.IsReadySiteToken(token) && !model.IsMaskedSiteTokenValue(token.Token) {
 			return true, nil
 		}
 	}

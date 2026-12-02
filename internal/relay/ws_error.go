@@ -146,6 +146,7 @@ func shouldReconnectUpstreamWSBeforeReplay(err error) bool {
 func needsConversationRestart(message string) bool {
 	return strings.Contains(message, "please restart the conversation") ||
 		strings.Contains(message, "continuation connection is unavailable") ||
+		strings.Contains(message, "previous_response_not_found") ||
 		strings.Contains(message, "no tool call found for function call output with call_id") ||
 		strings.Contains(message, "previous response") && strings.Contains(message, "not found")
 }

@@ -132,7 +132,10 @@
             "metrics": {
                 "requests": "请求",
                 "tokens": "Token",
-                "waitTime": "耗时"
+                "waitTime": "耗时",
+                "cacheHits": "日志缓存命中",
+                "cacheHitRate": "缓存命中率",
+                "cacheScope": "按所选时段内保留的成功请求日志统计"
             }
         },
         "rank": {
@@ -634,6 +637,14 @@
             "clear": "清空",
             "moveUp": "上移",
             "moveDown": "下移",
+            "moveToTop": "将 {name} 置顶",
+            "moveToBottom": "将 {name} 置底",
+            "dragItem": "拖动 {name} 排序",
+            "dragInstructions": "按空格键拿起模型，用上下方向键移动，再按空格键放下。按 Esc 取消。",
+            "dragStarted": "已拿起模型",
+            "dragPosition": "第 {position} 位",
+            "dragFinished": "模型已放在第 {position} 位",
+            "dragCancelled": "已取消排序",
             "selectChannel": "渠道",
             "selectModel": "模型"
         },
@@ -793,7 +804,10 @@
     },
     "log": {
         "list": {
-            "noMore": "没有更多日志了"
+            "noMore": "没有更多日志了",
+            "loadMore": "加载更多日志",
+            "expandFailures": "展开 {count} 条连续失败",
+            "collapseFailures": "收起 {count} 条连续失败"
         },
         "card": {
             "error": "错误",
@@ -811,6 +825,7 @@
             "firstTokenTime": "首字时间",
             "tokens": "tokens",
             "retryDetails": "重试详情",
+            "upstreamKey": "上游 Key {key}",
             "attempts": "次尝试",
             "success": "成功",
             "failed": "失败",

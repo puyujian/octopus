@@ -39,36 +39,68 @@ func (ra *relayAttempt) sendAgentContinuation(req *http.Request) (*http.Response
 
 var agentTransitionAction = regexp.MustCompile(`(?i)(现在|接下来|下一步|下面|然后|我先|我来|我会|我将|开始|继续|换个|换一种|改用|改成|先|补上|补充|写|运行|执行|做).*(测试|验证|检查|修复|实现|修改|写|编辑|读|运行|执行|查看|拉取|查询|调用|格式|部署|构建|安装|补|固化|配置|启用|调整|接入|处理|尝试)|\b(i['’]ll|i will|let me|next i|now i).*(test|check|fix|implement|edit|write|read|run|execute|inspect|fetch|call|change|try|deploy|build|install)`)
 var agentAwaitingUser = regexp.MustCompile(`(?i)(请选择|请告诉|请你|请提供|请确认|需要你|等你|等待你|你是否|要不要|是否需要|可以吗|确认后|待确认|if you|would you|let me know|once you|please confirm|please provide|please select|need your)`)
+var agentImmediateAction = regexp.MustCompile(`^(我(现在|接下来|先|来|去)|现在|接下来)(我|先|去|开始|直接|正式|自己)*(读|看|查|找|检查|验证|确认|测试|测|跑|运行|执行|写|编写|安装|部署|修复|修改|留一份)`)
+var agentActionAtLocation = regexp.MustCompile(`^(?:我)?(?:现在|接下来)去[^，,；;：:]*(?:查|看|读|验证|测试|排查|检查)`)
+var agentNextInvestigation = regexp.MustCompile(`^继续(?:深入|进一步)?(?:检查|排查|验证|测试|定位|核对)|^(?:(?:现在|接下来)做[^：:]*|逐(?:段|步|项|层|一)(?:检查|排查|定位|验证)|关键(?:分辨|检查|验证)|(?:最后|下一)一步)[：:，,]\s*(?:\*\*)?(?:先|从|用|在)`)
+var agentPendingExplanation = regexp.MustCompile(`^(?:如果|若).*(?:说明|表明|就是)|(?:还没|还未|尚未|仍未)(?:检查|验证|测试|排查|测|查)`)
+var agentActionFinished = regexp.MustCompile(`(已经|完毕|通过|成功|失败|检查了|验证了|测试了|安装了|执行了|看了|读了|查了|跑了|做完|完成了)`)
+var agentTrailingCursor = regexp.MustCompile(`\s*<!--cursor:[0-9.]+-->$`)
 
 // Deliberately conservative: this is an opt-in workaround for a short action
 // announcement, not a task-completion oracle for arbitrary model replies.
-func prematureAgentAnnouncement(text string) bool {
-	text = strings.TrimSpace(text)
+func prematureAgentAnnouncement(text string, afterTool bool) bool {
+	text = agentTrailingCursor.ReplaceAllString(strings.TrimSpace(text), "")
 	if text == "" || utf8.RuneCountInString(text) > 600 || strings.ContainsAny(text, "?？") || strings.Contains(text, "```") || agentAwaitingUser.MatchString(text) {
 		return false
 	}
-	tail := text
-	if index := strings.LastIndexAny(tail, "\n。！!"); index >= 0 && index < len(tail)-1 {
-		_, size := utf8.DecodeRuneInString(tail[index:])
-		tail = strings.TrimSpace(tail[index+size:])
+	sentences := strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("\n。！!", r) })
+	if len(sentences) == 0 {
+		return false
 	}
-	// A colon with no following action/content is the observed failure mode.
-	return (strings.HasSuffix(tail, ":") || strings.HasSuffix(tail, "：")) && agentTransitionAction.MatchString(tail)
+	tail := sentences[len(sentences)-1]
+	if agentAnnouncesAction(tail, afterTool) {
+		return true
+	}
+	return afterTool && len(sentences) > 1 && agentPendingExplanation.MatchString(strings.TrimSpace(tail)) &&
+		agentAnnouncesAction(sentences[len(sentences)-2], afterTool)
+}
+
+func agentAnnouncesAction(sentence string, afterTool bool) bool {
+	sentence = strings.TrimRight(strings.TrimSpace(sentence), ".")
+	if strings.HasSuffix(sentence, ":") || strings.HasSuffix(sentence, "：") {
+		return agentTransitionAction.MatchString(sentence)
+	}
+	return !agentActionFinished.MatchString(sentence) && (agentImmediateAction.MatchString(sentence) ||
+		agentActionAtLocation.MatchString(sentence) || (afterTool && agentNextInvestigation.MatchString(sentence)))
 }
 
 func (ra *relayAttempt) agentContinuationEnabled() bool {
 	req := ra.internalRequest
-	if req == nil || ra.channel.Type != outbound.OutboundTypeOpenAIChat || req.RawAPIFormat != model.APIFormatOpenAIResponse || len(req.Tools) == 0 ||
+	if req == nil || ra.channel.Type != outbound.OutboundTypeOpenAIChat || len(req.Tools) == 0 ||
 		!slices.Contains(conf.AppConfig.Relay.AgentAutoContinueChannelIDs, ra.channel.ID) {
 		return false
 	}
+	if req.RawAPIFormat != model.APIFormatOpenAIResponse && req.RawAPIFormat != model.APIFormatOpenAIChatCompletion {
+		return false
+	}
 	for _, message := range req.Messages {
-		if (message.Role == "developer" || message.Role == "system") && message.Content.Content != nil &&
-			strings.Contains(*message.Content.Content, "operating inside pi") {
+		if message.Role != "developer" && message.Role != "system" {
+			continue
+		}
+		if isPiAgentPrompt(message.Content.Content) {
 			return true
+		}
+		for _, part := range message.Content.MultipleContent {
+			if part.Type == "text" && isPiAgentPrompt(part.Text) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func isPiAgentPrompt(text *string) bool {
+	return text != nil && (strings.Contains(*text, "operating inside pi") || strings.Contains(*text, "running inside pi, a coding agent harness"))
 }
 
 type agentContinuationSource struct {
@@ -81,6 +113,7 @@ type agentContinuationSource struct {
 	request       *http.Request
 	payload       map[string]json.RawMessage
 	send          func(*http.Request) (*http.Response, error)
+	afterTool     bool
 	queue         [][]byte
 	id            string
 	text          strings.Builder
@@ -249,7 +282,7 @@ func (s *agentContinuationSource) ReadEvent(ctx context.Context) ([]byte, error)
 				if reason != "" {
 					s.finished = true
 				}
-				if reason == "stop" && s.canRecover && !s.hasTools && prematureAgentAnnouncement(s.text.String()) {
+				if reason == "stop" && s.canRecover && !s.hasTools && prematureAgentAnnouncement(s.text.String(), s.afterTool) {
 					s.holding = true
 					choice["finish_reason"] = json.RawMessage("null")
 				}

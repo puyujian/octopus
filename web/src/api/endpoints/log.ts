@@ -21,6 +21,7 @@ export type RelayLogWSRecovery = 'reconnect' | 'replay' | 'downgrade';
 export interface ChannelAttempt {
     channel_id: number;
     channel_key_id?: number;
+    key_remark?: string;
     channel_name: string;
     model_name: string;
     attempt_num: number;    // 第几次尝试
@@ -73,6 +74,7 @@ export interface RelayLog {
     request_content: string;     // 请求内容
     response_content: string;    // 响应内容
     error: string;               // 错误信息
+    success?: boolean;
     attempts?: ChannelAttempt[]; // 所有尝试记录
     total_attempts?: number;     // 总尝试次数
     used_ws?: boolean;           // 是否使用了上游WebSocket

@@ -41,16 +41,19 @@ type wsPoolKey struct {
 	channelID int
 	keyID     int
 	headerSig string
+	sessionID string
+	baseURL   string
 }
 
 type pooledConn struct {
-	id        string
-	conn      *websocket.Conn
-	createdAt time.Time
-	lastUsed  time.Time
-	busy      bool
-	queue     int
-	poolKey   wsPoolKey
+	id             string
+	conn           *websocket.Conn
+	createdAt      time.Time
+	lastUsed       time.Time
+	busy           bool
+	queue          int
+	poolKey        wsPoolKey
+	lastResponseID string
 }
 
 type wsPoolEntry struct {
@@ -218,6 +221,21 @@ func (p *wsPool) RemoveConn(pc *pooledConn) {
 	}
 	p.mu.Unlock()
 	_ = pc.conn.Close(websocket.StatusNormalClosure, "")
+}
+
+func (p *wsPool) closeSession(sessionID string) {
+	var owned []*pooledConn
+	p.mu.Lock()
+	for key, entry := range p.conns {
+		if key.sessionID == sessionID {
+			owned = append(owned, entry.conns...)
+			delete(p.conns, key)
+		}
+	}
+	p.mu.Unlock()
+	for _, pc := range owned {
+		_ = pc.conn.CloseNow()
+	}
 }
 
 func (p *wsPool) pooledConnCount(key wsPoolKey) int {
@@ -735,6 +753,10 @@ func TryUpstreamWS(ctx context.Context, channel *dbmodel.Channel, baseUrl, key s
 }
 
 func TryUpstreamWSWithPreference(ctx context.Context, channel *dbmodel.Channel, baseUrl, key string, keyID int, clientHeaders http.Header, preferredConnID string, forceRedial ...bool) *pooledConn {
+	return tryUpstreamWS(ctx, channel, baseUrl, key, keyID, clientHeaders, preferredConnID, "", len(forceRedial) > 0 && forceRedial[0])
+}
+
+func tryUpstreamWS(ctx context.Context, channel *dbmodel.Channel, baseUrl, key string, keyID int, clientHeaders http.Header, preferredConnID, sessionID string, redial bool) *pooledConn {
 	if channel == nil || wsUpstreamPool == nil {
 		return nil
 	}
@@ -748,7 +770,9 @@ func TryUpstreamWSWithPreference(ctx context.Context, channel *dbmodel.Channel, 
 
 	headers := buildUpstreamWSHeaders(clientHeaders, channel, key)
 	poolKey := newWSPoolKey(channel.ID, keyID, headers)
-	redial := len(forceRedial) > 0 && forceRedial[0]
+	if sessionID != "" {
+		poolKey.sessionID, poolKey.baseURL = sessionID, baseUrl
+	}
 
 	deadline := time.Now().Add(wsAcquireTimeout)
 	for {

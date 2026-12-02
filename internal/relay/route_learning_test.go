@@ -17,6 +17,10 @@ func TestDetectProtocolFallbackIsConservative(t *testing.T) {
 		wantType   outbound.OutboundType
 		want       bool
 	}{
+		{"empty 404", http.StatusNotFound, errors.New("upstream error: 404: "), outbound.OutboundTypeAuto, true},
+		{"wrapped empty 404", http.StatusNotFound, errors.New("channel CPA failed: upstream error: 404: "), outbound.OutboundTypeAuto, true},
+		{"empty 405", http.StatusMethodNotAllowed, errors.New("upstream error: 405: \n"), outbound.OutboundTypeAuto, true},
+		{"unknown model", http.StatusNotFound, errors.New(`upstream error: 404: {"error":{"message":"unknown model"}}`), 0, false},
 		{"invalid endpoint", http.StatusNotFound, errors.New("Invalid URL (POST /v1/messages)"), outbound.OutboundTypeAnthropic, true},
 		{"explicit responses target", http.StatusBadRequest, errors.New("use /v1/responses; Responses API required"), outbound.OutboundTypeOpenAIResponse, true},
 		{"auth", http.StatusUnauthorized, errors.New("invalid api key"), 0, false},

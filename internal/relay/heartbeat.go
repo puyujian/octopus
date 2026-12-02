@@ -175,7 +175,7 @@ func (h *earlyHeartbeat) WriteSSEError(statusCode int, message string) {
 }
 
 func (h *earlyHeartbeat) FlushOrError(c *gin.Context, statusCode int, message string) {
-	if h != nil && h.HeaderWritten() {
+	if h != nil && (h.HeaderWritten() || (c.Writer.Written() && c.Writer.Header().Get("Content-Type") == "text/event-stream")) {
 		h.WriteSSEError(statusCode, message)
 		return
 	}

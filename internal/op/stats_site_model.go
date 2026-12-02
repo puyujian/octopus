@@ -118,30 +118,59 @@ func StatsSiteModelHourlySaveDB(ctx context.Context) error {
 		siteModelHourlyCacheLock.Unlock()
 		return nil
 	}
-	rows := make([]model.StatsSiteModelHourly, 0, len(siteModelHourlyCache))
-	for _, entry := range siteModelHourlyCache {
-		rows = append(rows, *entry)
-	}
+	pending := siteModelHourlyCache
 	siteModelHourlyCache = make(map[siteModelHourlyKey]*model.StatsSiteModelHourly)
 	siteModelHourlyCacheLock.Unlock()
 
+	rows := make([]model.StatsSiteModelHourly, 0, len(pending))
+	for _, entry := range pending {
+		rows = append(rows, *entry)
+	}
+
 	dbConn := db.GetDB().WithContext(ctx)
-	return dbConn.Clauses(clause.OnConflict{
+	err := dbConn.Clauses(clause.OnConflict{
 		Columns: []clause.Column{
 			{Name: "hour"}, {Name: "site_account_id"}, {Name: "group_key"}, {Name: "model_name"},
 		},
-		DoUpdates: clause.Assignments(map[string]interface{}{
-			"date":            clause.Column{Name: "date"},
-			"input_token":     gorm.Expr("stats_site_model_hourlies.input_token + EXCLUDED.input_token"),
-			"output_token":    gorm.Expr("stats_site_model_hourlies.output_token + EXCLUDED.output_token"),
-			"input_cost":      gorm.Expr("stats_site_model_hourlies.input_cost + EXCLUDED.input_cost"),
-			"output_cost":     gorm.Expr("stats_site_model_hourlies.output_cost + EXCLUDED.output_cost"),
-			"wait_time":       gorm.Expr("stats_site_model_hourlies.wait_time + EXCLUDED.wait_time"),
-			"request_success": gorm.Expr("stats_site_model_hourlies.request_success + EXCLUDED.request_success"),
-			"request_failed":  gorm.Expr("stats_site_model_hourlies.request_failed + EXCLUDED.request_failed"),
-			"last_request_at": gorm.Expr("MAX(stats_site_model_hourlies.last_request_at, EXCLUDED.last_request_at)"),
-		}),
-	}).Create(&rows).Error
+		DoUpdates: clause.Assignments(siteModelHourlyUpsertAssignments(dbConn.Dialector.Name())),
+	}).CreateInBatches(&rows, 100).Error
+	if err == nil {
+		return nil
+	}
+
+	// CreateInBatches rolls back the batch on error. Merge the pending
+	// increments with any requests recorded while the write was in progress.
+	siteModelHourlyCacheLock.Lock()
+	defer siteModelHourlyCacheLock.Unlock()
+	for key, entry := range pending {
+		if current := siteModelHourlyCache[key]; current != nil {
+			current.StatsMetrics.Add(entry.StatsMetrics)
+			current.LastRequestAt = max(current.LastRequestAt, entry.LastRequestAt)
+		} else {
+			siteModelHourlyCache[key] = entry
+		}
+	}
+	return err
+}
+
+func siteModelHourlyUpsertAssignments(dialect string) map[string]any {
+	const table = "stats_site_model_hourlies."
+	incoming := func(column string) string { return "EXCLUDED." + column }
+	greatest := "GREATEST"
+	switch dialect {
+	case "mysql":
+		incoming = func(column string) string { return "VALUES(" + column + ")" }
+	case "sqlite":
+		greatest = "MAX"
+	}
+	assignments := map[string]any{
+		"date":            gorm.Expr(incoming("date")),
+		"last_request_at": gorm.Expr(greatest + "(" + table + "last_request_at, " + incoming("last_request_at") + ")"),
+	}
+	for _, column := range []string{"input_token", "output_token", "input_cost", "output_cost", "wait_time", "request_success", "request_failed"} {
+		assignments[column] = gorm.Expr(table + column + " + " + incoming(column))
+	}
+	return assignments
 }
 
 const siteChannelModelHistoryWindow = 90 * 24 * time.Hour

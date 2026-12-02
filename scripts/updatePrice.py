@@ -151,6 +151,7 @@ def main():
     raw_price = fetch_price_data()
     
     entries = []
+    seen_model_names = set()
     model_count = 0
     
     for provider in PROVIDERS:
@@ -165,10 +166,11 @@ def main():
             model_id = model_data.get("id", "").lower()
             cost = model_data.get("cost", {})
             
-            if not model_id:
+            if not model_id or model_id in seen_model_names:
                 continue
             
             # 添加原始模型
+            seen_model_names.add(model_id)
             entries.append(generate_entry(model_id, cost))
             provider_count += 1
             
@@ -182,9 +184,10 @@ def main():
             if model_id in MODEL_ALIASES:
                 aliases.extend(MODEL_ALIASES[model_id])
             
-            # 添加别名 (去重)
-            for alias in set(aliases):
-                entries.append(generate_entry(alias.lower(), cost))
+            # 跨厂商和别名去重，保留按 PROVIDERS 顺序先出现的价格。
+            for alias in sorted({alias.lower() for alias in aliases} - seen_model_names):
+                seen_model_names.add(alias)
+                entries.append(generate_entry(alias, cost))
                 provider_count += 1
             
         print(f"  {provider}: {provider_count} models")

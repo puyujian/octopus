@@ -303,7 +303,7 @@ func (i *ResponseInbound) completeStreamResponse(rawOutput json.RawMessage) []by
 	return i.enqueueEvent(&ResponsesStreamEvent{Type: eventType, Response: &ResponsesResponse{
 		Object: "response", ID: i.responseID, Model: i.model, CreatedAt: i.createdAt,
 		Status: &status, Truncation: i.truncation, Output: output,
-		Usage: convertUsageToResponses(i.usage),
+		Usage: ConvertUsageToResponses(i.usage),
 	}})
 }
 
@@ -953,6 +953,27 @@ func (i *ResponsesInput) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	return fmt.Errorf("invalid input format")
+}
+
+func (item *ResponsesItem) UnmarshalJSON(data []byte) error {
+	type responsesItemWire ResponsesItem
+	wire := struct {
+		*responsesItemWire
+		Arguments json.RawMessage `json:"arguments"`
+	}{responsesItemWire: (*responsesItemWire)(item)}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	if len(wire.Arguments) > 0 {
+		// Codex can send structured arguments in tool history. The normalized
+		// tool call uses JSON text and the raw input keeps the original value.
+		var arguments string
+		if err := json.Unmarshal(wire.Arguments, &arguments); err != nil {
+			arguments = string(wire.Arguments)
+		}
+		item.Arguments = arguments
+	}
+	return nil
 }
 
 type ResponsesItem struct {
@@ -2203,7 +2224,7 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 	}
 
 	// Convert usage
-	result.Usage = convertUsageToResponses(resp.Usage)
+	result.Usage = ConvertUsageToResponses(resp.Usage)
 
 	// Convert choices to output items
 	for _, choice := range resp.Choices {
@@ -2498,7 +2519,8 @@ func cloneResponseStringPtr(value *string) *string {
 	return &copy
 }
 
-func convertUsageToResponses(usage *model.Usage) *ResponsesUsage {
+// ConvertUsageToResponses formats normalized upstream usage for the Responses API.
+func ConvertUsageToResponses(usage *model.Usage) *ResponsesUsage {
 	if usage == nil {
 		return nil
 	}

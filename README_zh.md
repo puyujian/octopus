@@ -388,7 +388,7 @@ base_url = "http://127.0.0.1:8080/v1"
 - **🌐 站点管理 & 站点同步** —— 全新资源层（后端 `sitesync/` + 独立前端模块）。管理聚合站点账号：定时同步、自动签到、余额与今日收益、按站点价格、归档/恢复、AnyRouter、路由探测、`sub2api`，以及把账号物化为渠道的 projected site channel。
 - **🔌 WebSocket relay** —— 上游 WS 连接池（带健康退避）、面向客户端的 WS、DB-backed response affinity，以及面向 Codex 工具的可选 OpenAI Responses 直通。
 - **🖼️ OpenAI Images API 转发**（带 body 缓存）。
-- **🩹 Transformer 大重构** —— 三大适配器统一原生 StreamEvent 流水线、Anthropic patching 层、role 交替规范化，及大量跨格式保真修复。
+- **🩹 协议转换** —— 普通跨协议 HTTP 请求使用 RelayKit 转换文本与函数工具，覆盖 OpenAI Chat、OpenAI Responses、Anthropic Messages 和 Gemini 上游。Octopus 的原生工具、签名、媒体和会话重放走各自的兼容路径。
 
 ### 🛠️ 重做
 
@@ -407,6 +407,7 @@ base_url = "http://127.0.0.1:8080/v1"
 
 ## 🤝 致谢
 
+- [QuantumNous/new-api RelayKit](https://github.com/QuantumNous/new-api/tree/main/relaykit) - 跨协议文本与函数工具转换
 - 🙏 [looplj/axonhub](https://github.com/looplj/axonhub) - 本项目的 LLM API 适配模块直接源自该仓库的实现
 - 📊 [sst/models.dev](https://github.com/sst/models.dev) - AI 模型数据库，提供模型价格数据
 

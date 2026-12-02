@@ -2,6 +2,7 @@ package balancer
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/model"
@@ -10,7 +11,7 @@ import (
 // Iterator 统一的负载均衡迭代器
 // 内部编排：策略排序 + 粘性优先 + 决策追踪
 type Iterator struct {
-	candidates  []model.GroupItem
+	candidates  []iteratorCandidate
 	index       int
 	stickyIdx   int // 粘性通道在 candidates 中的位置，-1 表示无
 	stickyKeyID int
@@ -19,6 +20,13 @@ type Iterator struct {
 	// 内嵌追踪
 	attempts []model.ChannelAttempt
 	count    int
+}
+
+type iteratorCandidate struct {
+	model.GroupItem
+	siteRoute     *model.SiteModelCandidate
+	lowestPrice   bool
+	hasSiteBackup bool
 }
 
 // NewIterator 创建负载均衡迭代器
@@ -31,18 +39,33 @@ func NewIterator(group model.Group, apiKeyID int, requestModel string) *Iterator
 // preferred 非空时，会优先把指定通道提前到候选列表最前面。
 func NewIteratorWithPreference(group model.Group, apiKeyID int, requestModel string, preferred *SessionEntry) *Iterator {
 	b := GetBalancer(group.Mode)
-	candidates := b.Candidates(group.Items)
+	ranked := b.Candidates(group.Items)
+	candidates := make([]iteratorCandidate, 0, len(ranked))
+	for _, item := range ranked {
+		if len(item.SiteCandidates) == 0 {
+			candidates = append(candidates, iteratorCandidate{GroupItem: item})
+			continue
+		}
+		for i := range item.SiteCandidates {
+			route := &item.SiteCandidates[i]
+			source := item
+			source.ChannelID = route.ChannelID
+			source.SiteCandidates = nil
+			first := item.SiteCandidates[0].Ratio
+			samePrice := first != nil && route.Ratio != nil && *first == *route.Ratio
+			candidates = append(candidates, iteratorCandidate{
+				GroupItem: source, siteRoute: route, lowestPrice: i == 0 || samePrice,
+				hasSiteBackup: i+1 < len(item.SiteCandidates),
+			})
+		}
+	}
 
 	stickyIdx := -1
 	stickyKeyID := 0
 	if preferred != nil && preferred.ChannelID > 0 {
 		for i, item := range candidates {
 			if item.ChannelID == preferred.ChannelID {
-				if i > 0 {
-					preferredItem := candidates[i]
-					copy(candidates[1:i+1], candidates[0:i])
-					candidates[0] = preferredItem
-				}
+				moveCandidateFirst(candidates, i)
 				stickyIdx = 0
 				stickyKeyID = preferred.ChannelKeyID
 				break
@@ -53,13 +76,8 @@ func NewIteratorWithPreference(group model.Group, apiKeyID int, requestModel str
 		stickyTTL := time.Duration(group.SessionKeepTime) * time.Second
 		if sticky := GetSticky(apiKeyID, requestModel, stickyTTL); sticky != nil {
 			for i, item := range candidates {
-				if item.ChannelID == sticky.ChannelID {
-					if i > 0 {
-						// 将粘性通道移到最前面
-						stickyItem := candidates[i]
-						copy(candidates[1:i+1], candidates[0:i])
-						candidates[0] = stickyItem
-					}
+				if item.ChannelID == sticky.ChannelID && (item.siteRoute == nil || item.lowestPrice) {
+					moveCandidateFirst(candidates, i)
 					stickyIdx = 0
 					stickyKeyID = sticky.ChannelKeyID
 					break
@@ -77,6 +95,12 @@ func NewIteratorWithPreference(group model.Group, apiKeyID int, requestModel str
 	}
 }
 
+func moveCandidateFirst(candidates []iteratorCandidate, index int) {
+	preferred := candidates[index]
+	copy(candidates[1:index+1], candidates[:index])
+	candidates[0] = preferred
+}
+
 // Next 移动到下一个候选，返回 false 表示遍历完成
 func (it *Iterator) Next() bool {
 	it.index++
@@ -85,7 +109,26 @@ func (it *Iterator) Next() bool {
 
 // Item 返回当前候选的 GroupItem
 func (it *Iterator) Item() model.GroupItem {
-	return it.candidates[it.index]
+	return it.candidates[it.index].GroupItem
+}
+
+func (it *Iterator) HasSiteBackup() bool {
+	return it.candidates[it.index].hasSiteBackup
+}
+
+func (it *Iterator) SelectChannelKey(channel *model.Channel, opts ...model.ChannelKeySelectOptions) model.ChannelKey {
+	route := it.candidates[it.index].siteRoute
+	if route == nil || len(route.KeyIDs) == 0 {
+		return channel.GetChannelKey(opts...)
+	}
+	eligible := *channel
+	eligible.Keys = make([]model.ChannelKey, 0, len(route.KeyIDs))
+	for _, key := range channel.Keys {
+		if slices.Contains(route.KeyIDs, key.ID) {
+			eligible.Keys = append(eligible.Keys, key)
+		}
+	}
+	return eligible.GetChannelKey(opts...)
 }
 
 // IsSticky 当前候选是否为粘性通道
@@ -151,12 +194,13 @@ func (it *Iterator) SkipCircuitBreak(channelID, channelKeyID int, channelName st
 }
 
 // StartAttempt 开始一次真实转发尝试，返回 Span 用于记录结果
-func (it *Iterator) StartAttempt(channelID, channelKeyID int, channelName string) *AttemptSpan {
+func (it *Iterator) StartAttempt(channelID int, key model.ChannelKey, channelName string) *AttemptSpan {
 	it.count++
 	return &AttemptSpan{
 		attempt: model.ChannelAttempt{
 			ChannelID:    channelID,
-			ChannelKeyID: channelKeyID,
+			ChannelKeyID: key.ID,
+			KeyRemark:    key.Remark,
 			ChannelName:  channelName,
 			ModelName:    it.candidates[it.index].ModelName,
 			AttemptNum:   it.count,

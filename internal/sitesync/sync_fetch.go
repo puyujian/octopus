@@ -3,8 +3,11 @@ package sitesync
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bestruirui/octopus/internal/apperror"
 	"github.com/bestruirui/octopus/internal/helper"
@@ -25,11 +28,10 @@ type siteModelFetchResult struct {
 }
 
 func fetchManagementTokens(ctx context.Context, siteRecord *model.Site, account *model.SiteAccount, accessToken string) ([]model.SiteToken, error) {
-	payload, err := requestJSONWithManagedAccessToken(ctx, siteRecord, "GET", buildSiteURL(siteRecord.BaseURL, "/api/token/?p=0&size=100"), nil, accessToken, account)
+	items, err := fetchManagedTokenItems(ctx, siteRecord, account, accessToken)
 	if err != nil {
 		return nil, err
 	}
-	items := parseTokenItems(payload)
 	tokens := make([]model.SiteToken, 0, len(items))
 	for index, item := range items {
 		tokenValue := strings.TrimSpace(jsonString(item["key"]))
@@ -38,9 +40,32 @@ func fetchManagementTokens(ctx context.Context, siteRecord *model.Site, account 
 		}
 		groupKey := model.NormalizeSiteGroupKey(firstNonEmptyString(jsonString(item["group"]), jsonString(item["token_group"]), jsonString(item["group_name"])))
 		groupName := model.NormalizeSiteGroupName(groupKey, firstNonEmptyString(jsonString(item["group_name"]), jsonString(item["group"]), jsonString(item["token_group"])))
-		tokens = append(tokens, model.SiteToken{Name: firstNonEmptyString(strings.TrimSpace(jsonString(item["name"])), fmt.Sprintf("token-%d", index+1)), Token: tokenValue, GroupKey: groupKey, GroupName: groupName, Enabled: parseEnabledFlag(item["status"]), Source: "sync", IsDefault: index == 0})
+		token := model.SiteToken{Name: firstNonEmptyString(strings.TrimSpace(jsonString(item["name"])), fmt.Sprintf("token-%d", index+1)), Token: tokenValue, GroupKey: groupKey, GroupName: groupName, Enabled: true, UpstreamDisabled: !managedTokenEnabled(item), Source: "sync", IsDefault: index == 0}
+		if parseEnabledFlag(item["model_limits_enabled"]) && item["model_limits_enabled"] != nil {
+			limits := jsonString(item["model_limits"])
+			token.ModelLimits = &limits
+		}
+		tokens = append(tokens, token)
 	}
-	return autoCompleteFetchedSiteTokens(ctx, siteRecord, account, tokens, parseRemoteTokensForAutoCompletion(payload)), nil
+	return autoCompleteFetchedSiteTokens(ctx, siteRecord, account, tokens, parseRemoteTokensForAutoCompletion(map[string]any{"data": items})), nil
+}
+
+func managedTokenEnabled(item map[string]any) bool {
+	switch status := item["status"].(type) {
+	case float64:
+		if status != 1 {
+			return false
+		}
+	case string:
+		if value, err := strconv.Atoi(strings.TrimSpace(status)); err == nil && value != 1 {
+			return false
+		}
+	}
+	expiry := anyToInt64(item["expired_time"])
+	if expiry > 0 && expiry <= time.Now().Unix() {
+		return false
+	}
+	return parseEnabledFlag(item["status"])
 }
 
 func fetchManagementGroups(ctx context.Context, siteRecord *model.Site, account *model.SiteAccount, accessToken string) ([]model.SiteUserGroup, error) {
@@ -56,6 +81,9 @@ func fetchManagementGroups(ctx context.Context, siteRecord *model.Site, account 
 			group.GroupKey = key
 			group.Name = model.NormalizeSiteGroupName(key, group.Name)
 			group.RawPayload = marshalRawPayload(payload)
+			if previous, ok := seen[key]; ok && siteGroupPriceRatio(group) == nil && siteGroupPriceRatio(previous) != nil {
+				group.RawPayload = previous.RawPayload
+			}
 			seen[key] = group
 		}
 	}
@@ -128,6 +156,9 @@ func fetchSub2APIGroups(ctx context.Context, siteRecord *model.Site, account *mo
 		}
 		items := parseGroupItemsFromAny(data)
 		if len(items) > 0 {
+			for i := range items {
+				items[i].RawPayload = marshalRawPayload(payload)
+			}
 			return items, nil
 		}
 	}
@@ -308,16 +339,41 @@ func fetchManagementModels(
 	ctx context.Context,
 	siteRecord *model.Site,
 	account *model.SiteAccount,
-	accessToken string,
 	token model.SiteToken,
+	groupTokens []model.SiteToken,
 	sessionFallbackFetcher func(token model.SiteToken) (siteModelFetchResult, error),
 ) (siteModelFetchResult, error) {
-	models, err := fetchModelsForSiteToken(ctx, siteRecord, account, token)
-	if len(models) > 0 {
-		return siteModelFetchResult{names: models, source: siteModelSourceSync, authoritative: true, message: fmt.Sprintf("同步到 %d 个模型", len(models))}, nil
+	// The unrestricted key, when available, covers the group in one request.
+	// Otherwise collect the union of models allowed by the group's keys.
+	toFetch := []model.SiteToken{token}
+	for _, other := range groupTokens {
+		if other.Token != token.Token {
+			toFetch = append(toFetch, other)
+		}
 	}
-	if siteRecord.Platform != model.SitePlatformNewAPI {
-		return siteModelFetchResult{source: siteModelSourceSync, authoritative: err == nil, message: "上游当前没有返回可用模型"}, err
+	var models []string
+	var err error
+	for _, candidate := range toFetch {
+		fetched, fetchErr := fetchModelsForSiteToken(ctx, siteRecord, account, candidate)
+		if fetchErr != nil {
+			err = fetchErr
+			continue
+		}
+		if candidate.ModelLimits == nil && len(fetched) > 0 {
+			return siteModelFetchResult{names: fetched, source: siteModelSourceSync, authoritative: true}, nil
+		}
+		for _, name := range fetched {
+			if siteTokenAllowsModel(candidate, name) {
+				models = append(models, name)
+			}
+		}
+	}
+	if models = normalizeModelNames(models); len(models) > 0 {
+		result := siteModelFetchResult{names: models, source: siteModelSourceSync, authoritative: err == nil}
+		if err != nil {
+			result.message = "部分 Key 的模型列表暂不可用，已保留历史模型"
+		}
+		return result, err
 	}
 
 	if sessionFallbackFetcher == nil {
@@ -326,6 +382,11 @@ func fetchManagementModels(
 
 	fallbackResult, fallbackErr := sessionFallbackFetcher(token)
 	if len(fallbackResult.names) > 0 || fallbackResult.authoritative {
+		fallbackResult.names = slices.DeleteFunc(fallbackResult.names, func(name string) bool {
+			return !slices.ContainsFunc(toFetch, func(candidate model.SiteToken) bool {
+				return siteTokenAllowsModel(candidate, name)
+			})
+		})
 		if strings.TrimSpace(fallbackResult.source) == "" {
 			fallbackResult.source = siteModelSourceSyncFallback
 		}
@@ -607,6 +668,9 @@ func pickModelTokensByGroup(tokens []model.SiteToken) []model.SiteToken {
 	order := make([]string, 0, len(tokens))
 	selected := make(map[string]model.SiteToken, len(tokens))
 	for _, token := range tokens {
+		if !token.Enabled || !isUsableSiteToken(token) {
+			continue
+		}
 		groupKey := model.NormalizeSiteGroupKey(token.GroupKey)
 		token.GroupKey = groupKey
 		token.GroupName = model.NormalizeSiteGroupName(groupKey, token.GroupName)
@@ -642,6 +706,9 @@ func shouldPreferGroupModelToken(candidate model.SiteToken, current model.SiteTo
 	}
 	if candidate.Enabled != current.Enabled {
 		return candidate.Enabled
+	}
+	if (candidate.ModelLimits == nil) != (current.ModelLimits == nil) {
+		return candidate.ModelLimits == nil
 	}
 	return candidate.IsDefault && !current.IsDefault
 }
@@ -710,7 +777,10 @@ func syncSiteModelsByGroup(
 			models = append(models, item)
 		}
 		groupResult.Status = siteGroupSyncStatusSynced
-		groupResult.Authoritative = result.authoritative || len(groupModels) > 0
+		if !result.authoritative {
+			groupResult.Status = siteGroupSyncStatusFailed
+		}
+		groupResult.Authoritative = result.authoritative
 		groupResult.ModelCount = len(groupModels)
 		groupResult.Message = firstNonEmptyString(strings.TrimSpace(result.message), fmt.Sprintf("同步到 %d 个模型", len(groupModels)))
 		results = append(results, groupResult)

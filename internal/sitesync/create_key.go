@@ -47,7 +47,7 @@ func CreateAccountToken(ctx context.Context, accountID int, req model.SiteChanne
 		return nil, err
 	}
 
-	return SyncAccount(ctx, accountID)
+	return syncAccount(ctx, accountID, false)
 }
 
 func CreatePendingAccountTokens(ctx context.Context, siteID int, accountID int) (*model.SiteChannelPendingKeyCreateResult, error) {
@@ -82,7 +82,9 @@ func CreatePendingAccountTokens(ctx context.Context, siteID int, accountID int) 
 	}
 	remoteGroups := make(map[string]struct{}, len(remoteTokens))
 	for _, token := range remoteTokens {
-		remoteGroups[model.NormalizeSiteGroupKey(token.GroupKey)] = struct{}{}
+		if token.Enabled && isUsableSiteToken(token) {
+			remoteGroups[model.NormalizeSiteGroupKey(token.GroupKey)] = struct{}{}
+		}
 	}
 
 	for _, group := range pendingGroups {
@@ -116,7 +118,7 @@ func CreatePendingAccountTokens(ctx context.Context, siteID int, accountID int) 
 
 	if result.CreatedCount+result.ExistingCount > 0 {
 		result.SyncStatus = sitePendingKeySyncStatusSuccess
-		if _, syncErr := SyncAccount(ctx, accountID); syncErr != nil {
+		if _, syncErr := syncAccount(ctx, accountID, false); syncErr != nil {
 			result.SyncStatus = sitePendingKeySyncStatusFailed
 			result.SyncMessage = sanitizeSiteStatusText(syncErr.Error())
 		} else {
@@ -147,7 +149,9 @@ func pendingAccountTokenGroups(account *model.SiteAccount) []model.SiteUserGroup
 	}
 	groupsWithTokens := make(map[string]struct{}, len(account.Tokens))
 	for _, token := range account.Tokens {
-		groupsWithTokens[model.NormalizeSiteGroupKey(token.GroupKey)] = struct{}{}
+		if token.Enabled && isUsableSiteToken(token) {
+			groupsWithTokens[model.NormalizeSiteGroupKey(token.GroupKey)] = struct{}{}
+		}
 	}
 	seen := make(map[string]struct{}, len(account.UserGroups))
 	pending := make([]model.SiteUserGroup, 0)

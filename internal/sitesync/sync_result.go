@@ -139,7 +139,7 @@ func finalizeSiteGroupSyncResults(
 
 	for _, token := range tokens {
 		groupKey := model.NormalizeSiteGroupKey(token.GroupKey)
-		hasKeyMap[groupKey] = true
+		hasKeyMap[groupKey] = hasKeyMap[groupKey] || (token.Enabled && isUsableSiteToken(token))
 		currentKeys[groupKey] = struct{}{}
 	}
 	for _, group := range groups {
@@ -180,7 +180,7 @@ func finalizeSiteGroupSyncResults(
 			HasKey:     hasKeyMap[groupKey],
 			ModelCount: count,
 		}
-		if count > 0 {
+		if count > 0 && hasKeyMap[groupKey] {
 			result.Status = siteGroupSyncStatusSynced
 			result.Authoritative = true
 			result.Message = fmt.Sprintf("通过显式分组元数据同步到 %d 个模型", count)

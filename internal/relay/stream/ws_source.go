@@ -28,10 +28,7 @@ func (s *WSSource) ReadEvent(ctx context.Context) ([]byte, error) {
 	return s.reader.ReadEvent(ctx)
 }
 
-// Close releases the WebSocket connection.
+// Close leaves release to the relay, which knows whether the turn completed.
 func (s *WSSource) Close() error {
-	if s.reader != nil {
-		s.reader.Close()
-	}
 	return nil
 }

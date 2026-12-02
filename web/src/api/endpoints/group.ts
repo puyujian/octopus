@@ -284,11 +284,7 @@ export function useUpdateGroup() {
             return apiClient.post<Group>('/api/v1/group/update', data);
         },
         onMutate: (data) => {
-            // 不 await cancelQueries：await 会把 setQueryData 推到 microtask，
-            // React 用 setMembers(next) + setIsDragging(false) 渲染时 cache 还没更，
-            // 会看到一帧旧顺序的 effectiveDisplayMembers，造成肉眼可见的"文本变动"。
-            // cancelQueries 本身是 fire-and-forget 安全的——它会同步标记进行中的请求
-            // 为 canceled，即使响应回来也会被丢弃。
+            // 同步取消列表请求并写入乐观顺序，避免旧响应覆盖更新。
             queryClient.cancelQueries({ queryKey: ['groups', 'list'] });
             const previous = queryClient.getQueryData<Group[]>(['groups', 'list']);
             queryClient.setQueryData<Group[]>(['groups', 'list'], (old) => {

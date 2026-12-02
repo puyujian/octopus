@@ -1,6 +1,7 @@
 package channelroute
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -28,7 +29,7 @@ type Resolution struct {
 // DetectMismatch only recognizes endpoint/protocol failures. It intentionally
 // excludes authentication, quota, timeouts and generic upstream failures.
 func DetectMismatch(statusCode int, message string) (outbound.OutboundType, bool, bool) {
-	lower := strings.ToLower(message)
+	lower := strings.ToLower(strings.TrimSpace(message))
 	if statusCode != http.StatusNotFound && statusCode != http.StatusMethodNotAllowed {
 		switch {
 		case strings.Contains(lower, "responses api") || strings.Contains(lower, "use /v1/responses"):
@@ -38,6 +39,12 @@ func DetectMismatch(statusCode int, message string) (outbound.OutboundType, bool
 		default:
 			return 0, false, false
 		}
+	}
+	// Some gateways return no body for an unsupported endpoint. Recognize
+	// both the raw body and the status-only errors used by relay and probes.
+	statusOnly := fmt.Sprintf("upstream error: %d", statusCode)
+	if lower == "" || strings.HasSuffix(lower, statusOnly) || strings.HasSuffix(lower, statusOnly+":") {
+		return 0, false, true
 	}
 	if strings.Contains(lower, "invalid url") ||
 		strings.Contains(lower, "not found") ||

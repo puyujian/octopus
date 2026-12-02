@@ -1,15 +1,27 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Layers, GripVertical, X, Trash2 } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type TouchEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, ChevronsDown, ChevronsUp, ChevronUp, Layers, GripVertical, X, Trash2 } from 'lucide-react';
 import {
-    DragDropContext,
-    Draggable,
-    Droppable,
-    type DraggableProvided,
-    type DropResult,
-} from '@hello-pangea/dnd';
-import { AnimatePresence } from 'motion/react';
+    closestCenter,
+    DndContext,
+    DragOverlay,
+    getScrollableAncestors,
+    KeyboardSensor,
+    PointerSensor,
+    useSensor,
+    useSensors,
+    type DragEndEvent,
+    type Modifier,
+} from '@dnd-kit/core';
+import {
+    arrayMove,
+    SortableContext,
+    sortableKeyboardCoordinates,
+    useSortable,
+    verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
 import { cn } from '@/lib/utils';
 import { getModelIcon } from '@/lib/model-icons';
 import type { LLMChannel } from '@/api/endpoints/model';
@@ -22,19 +34,60 @@ export interface SelectedMember extends LLMChannel {
     weight?: number;
 }
 
-function reorderList<T>(list: T[], startIndex: number, endIndex: number): T[] {
-    const result = [...list];
-    const [removed] = result.splice(startIndex, 1);
-    result.splice(endIndex, 0, removed);
-    return result;
+interface TouchScrollGesture {
+    parent: Element;
+    parentTop: number;
+    listTop: number;
+    maxListTop: number;
+    clientY: number;
+    listScrolled: boolean;
 }
 
-type MemberItemDnd = {
-    innerRef: DraggableProvided['innerRef'];
-    draggableProps: DraggableProvided['draggableProps'];
-    dragHandleProps: DraggableProvided['dragHandleProps'];
-    isDragging: boolean;
-};
+const restrictToVertical: Modifier = ({ transform }) => ({ ...transform, x: 0 });
+
+const memberRowClass = 'relative flex min-w-0 items-center gap-1.5 overflow-hidden rounded-lg border border-border/50 bg-background px-1.5 py-0.5 select-none md:gap-2 md:px-2.5 md:py-2';
+const gripClass = 'flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-0.5 rounded-md px-0.5 text-muted-foreground md:min-h-6 md:min-w-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11';
+
+function MemberGrip({ position, disabled }: { position: number; disabled: boolean }) {
+    return (
+        <>
+            <GripVertical className="size-4 shrink-0" aria-hidden="true" />
+            <span className={cn(
+                'grid h-5 min-w-5 place-items-center rounded-md px-0.5 text-xs font-bold tabular-nums',
+                disabled ? 'bg-muted text-muted-foreground' : 'bg-primary/10 text-primary'
+            )}>
+                {position}
+            </span>
+        </>
+    );
+}
+
+function MemberInfo({ member, withTooltip }: { member: SelectedMember; withTooltip?: boolean }) {
+    const { Avatar: ModelAvatar } = getModelIcon(member.name);
+    const sourceLabel = [member.channel_name, member.site_id == null ? member.endpoint_type?.trim() : null]
+        .filter(Boolean)
+        .join(' · ');
+    const nameClass = 'truncate text-sm font-medium leading-tight';
+
+    return (
+        <>
+            <span className="shrink-0 max-[359px]:hidden">
+                <ModelAvatar size={18} />
+            </span>
+            <div className="flex min-w-0 flex-1 flex-col">
+                {withTooltip ? (
+                    <Tooltip side="top" sideOffset={10} align="start">
+                        <TooltipTrigger className={nameClass}>{member.name}</TooltipTrigger>
+                        <TooltipContent key={member.name}>{member.name}</TooltipContent>
+                    </Tooltip>
+                ) : (
+                    <span className={nameClass}>{member.name}</span>
+                )}
+                <span className="truncate text-[10px] leading-tight text-muted-foreground">{sourceLabel}</span>
+            </div>
+        </>
+    );
+}
 
 function MemberItem({
     member,
@@ -42,159 +95,153 @@ function MemberItem({
     onWeightChange,
     isRemoving,
     index,
+    sortingDisabled,
     showWeight = false,
     showConfirmDelete = true,
-    onMoveUp,
-    onMoveDown,
+    onMove,
     canMoveUp = false,
     canMoveDown = false,
-    dnd,
+    moveToEnds,
 }: {
     member: SelectedMember;
     onRemove: (id: string) => void;
     onWeightChange?: (id: string, weight: number) => void;
-    isRemoving?: boolean;
+    isRemoving: boolean;
     index: number;
+    sortingDisabled: boolean;
     showWeight?: boolean;
     showConfirmDelete?: boolean;
-    onMoveUp?: () => void;
-    onMoveDown?: () => void;
+    onMove?: (from: number, to: number) => void;
     canMoveUp?: boolean;
     canMoveDown?: boolean;
-    dnd: MemberItemDnd | null;
+    moveToEnds?: { first: number; last: number };
 }) {
     const t = useTranslations('group');
-    const { Avatar: ModelAvatar } = getModelIcon(member.name);
     const [confirmDelete, setConfirmDelete] = useState(false);
     const isDisabled = member.enabled === false;
-    const isSiteChannel = member.site_id != null;
-    const sourceLabel = [member.channel_name, isSiteChannel ? null : member.endpoint_type?.trim()]
-        .filter(Boolean)
-        .join(' · ');
+    const canDrag = !sortingDisabled && !isRemoving && !confirmDelete;
+    const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
+        id: member.id,
+        disabled: { draggable: !canDrag, droppable: isRemoving },
+    });
+    const dragLabel = t('form.dragItem', { name: member.name });
 
     return (
         <div
-            ref={dnd?.innerRef}
-            {...(dnd?.draggableProps ?? {})}
-            className={cn('rounded-lg grid transition-[grid-template-rows] duration-200', isRemoving ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]')}
-            style={dnd ? {
-                ...(dnd.draggableProps?.style ?? {}),
-                ...(dnd.isDragging ? { zIndex: 50, boxShadow: '0 8px 32px rgba(0,0,0,0.15)' } : null),
-            } : undefined}
+            ref={setNodeRef}
+            className={cn('rounded-lg motion-reduce:transition-none!', isDragging && 'bg-primary/10')}
+            style={{ transform: transform ? `translate3d(0, ${transform.y}px, 0)` : undefined, transition }}
         >
-            <div className={cn(
-                'flex items-center gap-2 rounded-lg bg-background border border-border/50 px-2.5 py-2 select-none transition-opacity duration-200 relative overflow-hidden',
-                isRemoving && 'opacity-0',
-                isDisabled && 'opacity-60 grayscale'
-            )}>
-                <span className={cn(
-                    'size-5 rounded-md text-xs font-bold grid place-items-center shrink-0',
-                    isDisabled ? 'bg-muted text-muted-foreground' : 'bg-primary/10 text-primary'
+            <div className={cn('grid transition-[grid-template-rows] duration-200 motion-reduce:transition-none', isRemoving ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]')}>
+                <div className={cn(
+                    memberRowClass,
+                    'min-h-0',
+                    isDisabled && 'text-muted-foreground opacity-60 grayscale',
+                    isRemoving && 'opacity-0 transition-opacity duration-200',
+                    isDragging && 'pointer-events-none opacity-0',
                 )}>
-                    {index + 1}
-                </span>
-
-                {dnd && (
-                <div
-                    className={cn(
-                        'p-0.5 rounded touch-none transition-colors',
-                        isDisabled
-                            ? 'cursor-grab active:cursor-grabbing hover:bg-muted/60'
-                            : 'cursor-grab active:cursor-grabbing hover:bg-muted'
-                    )}
-                    {...dnd.dragHandleProps}
-                >
-                    <GripVertical className="size-3.5 text-muted-foreground" />
-                </div>
-                )}
-
-                <span className={cn(isDisabled && 'opacity-70')}>
-                    <ModelAvatar size={18} />
-                </span>
-
-                <div className="flex flex-col min-w-0 flex-1">
-                    <Tooltip side="top" sideOffset={10} align="start">
-                        <TooltipTrigger className={cn(
-                            'text-sm font-medium truncate leading-tight',
-                            isDisabled && 'text-muted-foreground'
-                        )}>
-                            {member.name}
-                        </TooltipTrigger>
-                        <TooltipContent key={member.name}>{member.name}</TooltipContent>
-                    </Tooltip>
-                    <span className="text-[10px] text-muted-foreground truncate leading-tight">{sourceLabel}</span>
-                </div>
-
-                {showWeight && (
-                    <input
-                        type="number"
-                        min={1}
-                        value={member.weight ?? 1}
-                        onChange={(e) => onWeightChange?.(member.id, Math.max(1, parseInt(e.target.value) || 1))}
-                        className={cn(
-                            'w-12 h-6 text-xs text-center rounded border border-border bg-muted/50 focus:outline-none focus:ring-1 focus:ring-primary',
-                            isDisabled && 'text-muted-foreground'
-                        )}
-                    />
-                )}
-
-                {onMoveUp && onMoveDown && (
-                    <div className="flex shrink-0 items-center gap-0.5">
-                        <button
-                            type="button"
-                            onClick={onMoveUp}
-                            disabled={!canMoveUp}
-                            aria-label={t('form.moveUp')}
-                            title={t('form.moveUp')}
-                            className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-25"
-                        >
-                            <ChevronUp className="size-4" />
-                        </button>
-                        <button
-                            type="button"
-                            onClick={onMoveDown}
-                            disabled={!canMoveDown}
-                            aria-label={t('form.moveDown')}
-                            title={t('form.moveDown')}
-                            className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-25"
-                        >
-                            <ChevronDown className="size-4" />
-                        </button>
-                    </div>
-                )}
-
-                {(!showConfirmDelete || !confirmDelete) && (
                     <button
                         type="button"
-                        onClick={() => showConfirmDelete ? setConfirmDelete(true) : onRemove(member.id)}
-                        className="p-1 rounded hover:bg-destructive/10 hover:text-destructive transition-colors"
+                        ref={setActivatorNodeRef}
+                        {...attributes}
+                        {...listeners}
+                        aria-label={dragLabel}
+                        title={dragLabel}
+                        disabled={!canDrag}
+                        className={cn(
+                            gripClass,
+                            'touch-none cursor-grab [-webkit-touch-callout:none] focus-visible:outline-2 focus-visible:outline-primary active:cursor-grabbing active:bg-primary/15 hover:bg-muted disabled:touch-auto disabled:cursor-default disabled:hover:bg-transparent',
+                        )}
                     >
-                        <X className="size-3" />
+                        <MemberGrip position={index + 1} disabled={isDisabled} />
                     </button>
-                )}
+                    <MemberInfo member={member} withTooltip />
 
-                <AnimatePresence>
-                    {showConfirmDelete && confirmDelete && (
-                        <div
-                            className="absolute inset-0 flex items-center justify-center gap-2 bg-destructive p-1.5 rounded-lg"
-                        >
+                    {showWeight && (
+                        <input
+                            type="number"
+                            min={1}
+                            value={member.weight ?? 1}
+                            onChange={(e) => onWeightChange?.(member.id, Math.max(1, parseInt(e.target.value) || 1))}
+                            className="h-7 w-9 shrink-0 rounded border border-border bg-muted/50 text-center text-xs focus:outline-none focus:ring-1 focus:ring-primary md:h-6 md:w-12"
+                        />
+                    )}
+
+                    {onMove && (
+                        <div className="flex shrink-0 items-center gap-0.5 md:hidden pointer-coarse:flex">
+                            <button
+                                type="button"
+                                onClick={() => onMove(index, index - 1)}
+                                disabled={!canDrag || !canMoveUp}
+                                aria-label={t('form.moveUp')}
+                                className="grid h-9 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-25"
+                            >
+                                <ChevronUp className="size-4" />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => onMove(index, index + 1)}
+                                disabled={!canDrag || !canMoveDown}
+                                aria-label={t('form.moveDown')}
+                                className="grid h-9 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-25"
+                            >
+                                <ChevronDown className="size-4" />
+                            </button>
+                        </div>
+                    )}
+
+                    {onMove && moveToEnds && (
+                        <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                                type="button"
+                                onClick={() => onMove(index, moveToEnds.first)}
+                                disabled={!canDrag || index === moveToEnds.first}
+                                aria-label={t('form.moveToTop', { name: member.name })}
+                                title={t('form.moveToTop', { name: member.name })}
+                                className="grid h-9 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-25"
+                            >
+                                <ChevronsUp className="size-4" />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => onMove(index, moveToEnds.last)}
+                                disabled={!canDrag || index === moveToEnds.last}
+                                aria-label={t('form.moveToBottom', { name: member.name })}
+                                title={t('form.moveToBottom', { name: member.name })}
+                                className="grid h-9 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-25"
+                            >
+                                <ChevronsDown className="size-4" />
+                            </button>
+                        </div>
+                    )}
+
+                    {showConfirmDelete && confirmDelete ? (
+                        <div className="absolute inset-0 flex items-center justify-center gap-2 rounded-lg bg-destructive p-1.5">
                             <button
                                 type="button"
                                 onClick={() => setConfirmDelete(false)}
-                                className="flex h-6 w-6 items-center justify-center rounded-md bg-destructive-foreground/20 text-destructive-foreground transition-all hover:bg-destructive-foreground/30 active:scale-95"
+                                className="flex size-6 items-center justify-center rounded-md bg-destructive-foreground/20 text-destructive-foreground transition-all hover:bg-destructive-foreground/30 active:scale-95"
                             >
-                                <X className="h-3 w-3" />
+                                <X className="size-3" />
                             </button>
                             <button
                                 type="button"
                                 onClick={() => onRemove(member.id)}
-                                className="flex-1 h-6 flex items-center justify-center gap-1.5 rounded-md bg-destructive-foreground text-destructive text-xs font-semibold transition-all hover:bg-destructive-foreground/90 active:scale-[0.98]"
+                                className="flex h-6 flex-1 items-center justify-center gap-1.5 rounded-md bg-destructive-foreground text-xs font-semibold text-destructive transition-all hover:bg-destructive-foreground/90 active:scale-[0.98]"
                             >
-                                <Trash2 className="h-3 w-3" />
+                                <Trash2 className="size-3" />
                             </button>
                         </div>
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={() => showConfirmDelete ? setConfirmDelete(true) : onRemove(member.id)}
+                            className="grid size-7 shrink-0 place-items-center rounded transition-colors hover:bg-destructive/10 hover:text-destructive md:size-5"
+                        >
+                            <X className="size-3" />
+                        </button>
                     )}
-                </AnimatePresence>
+                </div>
             </div>
         </div>
     );
@@ -210,17 +257,6 @@ export interface MemberListProps {
      * (i.e. a new member id is added). Useful in "editor" flows. Defaults to true.
      */
     autoScrollOnAdd?: boolean;
-    onDragStart?: () => void;
-    /**
-     * Called only when a drop results in a different order (i.e. commit reorder).
-     * Useful for persisting the new order.
-     */
-    onDrop?: (members: SelectedMember[]) => void;
-    /**
-     * Called whenever a drag ends (including cancel / same-index drop).
-     * Useful for lifecycle cleanup (e.g. clearing "isDragging" flags).
-     */
-    onDragFinish?: () => void;
     removingIds?: Set<string>;
     showWeight?: boolean;
     /**
@@ -229,18 +265,9 @@ export interface MemberListProps {
      * Defaults to true.
      */
     showConfirmDelete?: boolean;
-    layoutScope?: string;
-    /**
-     * When false, renders a plain list without DragDropContext.
-     * Useful for read-only or mobile views where DnD overhead hurts scroll performance.
-     * Defaults to true.
-     */
-    enableDnd?: boolean;
-    /**
-     * Shows touch-friendly up/down controls when DnD is disabled.
-     * This keeps mobile list scrolling lightweight while still allowing reordering.
-     */
-    showMoveControls?: boolean;
+    reorderDisabled?: boolean;
+    chainTouchScroll?: boolean;
+    showMoveToEnds?: boolean;
 }
 
 export function MemberList({
@@ -249,25 +276,34 @@ export function MemberList({
     onRemove,
     onWeightChange,
     autoScrollOnAdd = true,
-    onDragStart,
-    onDrop,
-    onDragFinish,
-    removingIds = new Set(),
+    removingIds,
     showWeight = false,
     showConfirmDelete = true,
-    layoutScope: externalLayoutScope,
-    enableDnd = true,
-    showMoveControls = false,
+    reorderDisabled = false,
+    chainTouchScroll = false,
+    showMoveToEnds = false,
 }: MemberListProps) {
-    const internalLayoutScope = useId();
-    const layoutScope = externalLayoutScope ?? internalLayoutScope;
-
+    const listId = useId();
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
     const prevMemberCountRef = useRef<number>(0);
     const hasMountedRef = useRef(false);
+    const touchScrollRef = useRef<TouchScrollGesture | null>(null);
+    const [activeId, setActiveId] = useState<string | number | null>(null);
+    const sensors = useSensors(
+        useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+        useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates, scrollBehavior: 'auto' }),
+    );
 
-    const visibleCount = members.filter((m) => !removingIds.has(m.id)).length;
+    const visibleCount = members.length - (removingIds?.size ?? 0);
     const isEmpty = visibleCount === 0;
+    const sortingDisabled = reorderDisabled || visibleCount < 2;
+    const moveToEnds = showMoveToEnds && !sortingDisabled ? {
+        first: members.findIndex((member) => !removingIds?.has(member.id)),
+        last: members.findLastIndex((member) => !removingIds?.has(member.id)),
+    } : undefined;
+    const memberIds = members.map((member) => member.id);
+    const activeIndex = members.findIndex((member) => member.id === activeId);
+    const activeMember = members[activeIndex];
     const t = useTranslations('group');
 
     useEffect(() => {
@@ -298,49 +334,73 @@ export function MemberList({
         prevMemberCountRef.current = members.length;
     }, [members.length, autoScrollOnAdd]);
 
-    const handleDragEnd = (result: DropResult) => {
-        try {
-            const { destination, source } = result;
-            if (!destination) return;
-            if (destination.index === source.index) return;
+    const handleMove = (from: number, to: number) => {
+        if (sortingDisabled || from === to || !members[from] || !members[to]) return;
+        if (removingIds?.has(members[from].id) || removingIds?.has(members[to].id)) return;
+        onReorder(arrayMove(members, from, to));
+    };
 
-            const next = reorderList(members, source.index, destination.index);
-            onReorder(next);
-            onDrop?.(next);
-        } finally {
-            // Ensure drag lifecycle always finishes, even when drop is canceled.
-            onDragFinish?.();
+    const handleDragEnd = ({ active, over }: DragEndEvent) => {
+        setActiveId(null);
+        if (!over) return;
+        handleMove(
+            members.findIndex((member) => member.id === active.id),
+            members.findIndex((member) => member.id === over.id),
+        );
+    };
+
+    const clearTouchScroll = () => {
+        touchScrollRef.current = null;
+    };
+
+    const handleTouchStart = (event: TouchEvent<HTMLDivElement>) => {
+        clearTouchScroll();
+        if (event.touches.length !== 1 || activeId !== null) return;
+
+        const list = event.currentTarget;
+        const maxListTop = list.scrollHeight - list.clientHeight;
+        if (maxListTop <= 0) return;
+
+        const [parent] = getScrollableAncestors(list, 1);
+        if (!parent) return;
+        touchScrollRef.current = {
+            parent,
+            parentTop: parent.scrollTop,
+            listTop: Math.max(0, Math.min(list.scrollTop, maxListTop)),
+            maxListTop,
+            clientY: event.touches[0].clientY,
+            listScrolled: false,
+        };
+    };
+
+    const handleTouchMove = (event: TouchEvent<HTMLDivElement>) => {
+        const gesture = touchScrollRef.current;
+        if (!gesture) return;
+        // Leave the gesture to the browser when it already scrolls the parent.
+        if (event.touches.length !== 1 || gesture.parent.scrollTop !== gesture.parentTop) {
+            clearTouchScroll();
+            return;
         }
-    };
 
-    const handleMove = (sourceIndex: number, destinationIndex: number) => {
-        if (destinationIndex < 0 || destinationIndex >= members.length) return;
-        const next = reorderList(members, sourceIndex, destinationIndex);
-        onReorder(next);
-        onDrop?.(next);
-    };
+        const clientY = event.touches[0].clientY;
+        const listTop = Math.max(0, Math.min(event.currentTarget.scrollTop, gesture.maxListTop));
+        const delta = gesture.clientY - clientY;
+        const listDelta = listTop - gesture.listTop;
+        gesture.clientY = clientY;
+        gesture.listTop = listTop;
+        gesture.listScrolled ||= listDelta !== 0;
 
-    const StaticList = () => (
-        <div className="p-2 flex flex-col space-y-1.5">
-            {members.map((member, index) => (
-                <MemberItem
-                    key={member.id}
-                    member={member}
-                    onRemove={onRemove}
-                    onWeightChange={onWeightChange}
-                    isRemoving={removingIds.has(member.id)}
-                    index={index}
-                    showWeight={showWeight}
-                    showConfirmDelete={showConfirmDelete}
-                    onMoveUp={showMoveControls ? () => handleMove(index, index - 1) : undefined}
-                    onMoveDown={showMoveControls ? () => handleMove(index, index + 1) : undefined}
-                    canMoveUp={index > 0}
-                    canMoveDown={index < members.length - 1}
-                    dnd={null}
-                />
-            ))}
-        </div>
-    );
+        // Browsers may latch a swipe to the inner list even after it reaches an edge.
+        if (!gesture.listScrolled || delta === 0) return;
+        const atEdge = delta > 0 ? listTop >= gesture.maxListTop - 1 : listTop <= 1;
+        if (!atEdge) return;
+
+        const direction = Math.sign(delta);
+        const remaining = Math.abs(delta) - Math.max(0, direction * listDelta);
+        if (remaining <= 0) return;
+        gesture.parent.scrollTop += direction * remaining;
+        gesture.parentTop = gesture.parent.scrollTop;
+    };
 
     return (
         <div className="relative h-full min-h-0">
@@ -357,58 +417,82 @@ export function MemberList({
 
             <div
                 className={cn(
-                    'h-full overflow-y-auto overscroll-contain transition-opacity duration-200',
+                    'h-full overflow-y-auto transition-opacity duration-200 [overflow-anchor:none] md:pointer-fine:overscroll-contain',
                     isEmpty ? 'opacity-0' : 'opacity-100'
                 )}
                 ref={scrollContainerRef}
-                style={{ WebkitOverflowScrolling: 'touch' }}
+                onTouchStart={chainTouchScroll ? handleTouchStart : undefined}
+                onTouchMove={chainTouchScroll ? handleTouchMove : undefined}
+                onTouchEnd={chainTouchScroll ? clearTouchScroll : undefined}
+                onTouchCancel={chainTouchScroll ? clearTouchScroll : undefined}
+                onKeyDown={(event) => {
+                    if (activeId !== null && event.key === 'Escape') event.preventDefault();
+                }}
             >
-                {enableDnd ? (
-                <DragDropContext
-                    onDragStart={() => onDragStart?.()}
+                <DndContext
+                    id={listId}
+                    sensors={sensors}
+                    collisionDetection={closestCenter}
+                    modifiers={[restrictToVertical]}
+                    autoScroll={{
+                        canScroll: (element) => element === scrollContainerRef.current,
+                        threshold: { x: 0, y: 0.15 },
+                        acceleration: 6,
+                        interval: 8,
+                    }}
+                    accessibility={{
+                        screenReaderInstructions: { draggable: t('form.dragInstructions') },
+                        announcements: {
+                            onDragStart: () => t('form.dragStarted'),
+                            onDragOver: ({ over }) => over ? t('form.dragPosition', {
+                                position: members.findIndex((member) => member.id === over.id) + 1,
+                            }) : undefined,
+                            onDragEnd: ({ over }) => over ? t('form.dragFinished', {
+                                position: members.findIndex((member) => member.id === over.id) + 1,
+                            }) : undefined,
+                            onDragCancel: () => t('form.dragCancelled'),
+                        },
+                    }}
+                    onDragStart={({ active }) => {
+                        clearTouchScroll();
+                        setActiveId(active.id);
+                    }}
+                    onDragCancel={() => setActiveId(null)}
                     onDragEnd={handleDragEnd}
                 >
-                    <Droppable droppableId={`members-${layoutScope}`}>
-                        {(droppableProvided) => (
-                            <div
-                                ref={droppableProvided.innerRef}
-                                {...droppableProvided.droppableProps}
-                                className="p-2 flex flex-col space-y-1.5"
-                            >
-                                {members.map((member, index) => (
-                                    <Draggable
-                                        key={member.id}
-                                        draggableId={member.id}
-                                        index={index}
-                                        isDragDisabled={removingIds.has(member.id)}
-                                    >
-                                        {(draggableProvided, snapshot) => (
-                                            <MemberItem
-                                                member={member}
-                                                onRemove={onRemove}
-                                                onWeightChange={onWeightChange}
-                                                isRemoving={removingIds.has(member.id)}
-                                                index={index}
-                                                showWeight={showWeight}
-                                                showConfirmDelete={showConfirmDelete}
-                                                dnd={{
-                                                    innerRef: draggableProvided.innerRef,
-                                                    draggableProps: draggableProvided.draggableProps,
-                                                    dragHandleProps: draggableProvided.dragHandleProps,
-                                                    isDragging: snapshot.isDragging,
-                                                }}
-                                            />
-                                        )}
-                                    </Draggable>
-                                ))}
-                                {droppableProvided.placeholder}
+                    <SortableContext items={memberIds} strategy={verticalListSortingStrategy}>
+                        <div className="flex flex-col gap-1.5 p-2">
+                            {members.map((member, index) => (
+                                <MemberItem
+                                    key={member.id}
+                                    member={member}
+                                    onRemove={onRemove}
+                                    onWeightChange={onWeightChange}
+                                    isRemoving={removingIds?.has(member.id) ?? false}
+                                    index={index}
+                                    sortingDisabled={sortingDisabled}
+                                    showWeight={showWeight}
+                                    showConfirmDelete={showConfirmDelete}
+                                    onMove={visibleCount > 1 ? handleMove : undefined}
+                                    canMoveUp={index > 0 && !removingIds?.has(members[index - 1].id)}
+                                    canMoveDown={index < members.length - 1 && !removingIds?.has(members[index + 1].id)}
+                                    moveToEnds={moveToEnds}
+                                />
+                            ))}
+                        </div>
+                    </SortableContext>
+                    {activeMember && createPortal(
+                        <DragOverlay dropAnimation={null} className="pointer-events-none" zIndex={60}>
+                            <div aria-hidden="true" className={cn(memberRowClass, 'shadow-lg ring-2 ring-primary/40')}>
+                                <span className={gripClass}>
+                                    <MemberGrip position={activeIndex + 1} disabled={activeMember.enabled === false} />
+                                </span>
+                                <MemberInfo member={activeMember} />
                             </div>
-                        )}
-                    </Droppable>
-                </DragDropContext>
-                ) : (
-                    <StaticList />
-                )}
+                        </DragOverlay>,
+                        document.body,
+                    )}
+                </DndContext>
             </div>
         </div>
     );

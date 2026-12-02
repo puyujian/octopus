@@ -240,7 +240,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		}
 		var usedKey dbmodel.ChannelKey
 		for {
-			usedKey = channel.GetChannelKey(selectOpts)
+			usedKey = iter.SelectChannelKey(channel, selectOpts)
 			if usedKey.ChannelKey == "" {
 				break
 			}
@@ -322,14 +322,14 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 					}
 				}
 			}
-			if result.Success || result.Written || result.Canceled || result.ResetConversation || result.FirstTokenTimeout || !isRetryableStatus(result.StatusCode) {
+			if result.Success || result.Written || result.Canceled || result.ResetConversation || result.FirstTokenTimeout || iter.HasSiteBackup() || !isRetryableStatus(result.StatusCode) {
 				break
 			}
 		}
 
 		// 同通道重试耗尽后记录熔断器失败
 		if !result.Success && !result.Written && !result.Canceled && !result.ResetConversation {
-			failureKind := circuitFailureKind(group.RetryEnabled, result.StatusCode)
+			failureKind := circuitFailureKind(group.RetryEnabled && !iter.HasSiteBackup(), result.StatusCode)
 			balancer.RecordFailure(channel.ID, usedKey.ID, internalRequest.Model, failureKind)
 			outlierwindow.Report(channel.ID, false, result.StatusCode, time.Now())
 			if failureKind == balancer.FailureHard {
@@ -414,16 +414,21 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	}
 	metrics.SaveWithChannelStats(c.Request.Context(), false, lastErr, iter.Attempts(), false)
 
+	message := "channel failed"
+	var imageErr *imagesUpstreamError
+	if errors.As(lastErr, &imageErr) {
+		message = imageErr.publicMessage()
+	}
 	// 透传 429/503 状态码和 Retry-After 头，让客户端 SDK 的重试机制接管
 	if isPassthroughStatus(lastResult.StatusCode) {
 		if lastResult.RetryAfter > 0 {
 			c.Header("Retry-After", fmt.Sprintf("%d", int(lastResult.RetryAfter.Seconds())))
 		}
-		hb.FlushOrError(c, lastResult.StatusCode, "channel failed")
+		hb.FlushOrError(c, lastResult.StatusCode, message)
 		return
 	}
 	if lastResult.StatusCode > 0 {
-		hb.FlushOrError(c, lastResult.StatusCode, "channel failed")
+		hb.FlushOrError(c, lastResult.StatusCode, message)
 		return
 	}
 	hb.FlushOrError(c, http.StatusBadGateway, "channel failed")
@@ -438,11 +443,12 @@ func circuitFailureKind(retryEnabled bool, statusCode int) balancer.FailureKind 
 
 // attempt 统一管理一次通道尝试的完整生命周期
 func (ra *relayAttempt) attempt() attemptResult {
-	span := ra.iter.StartAttempt(ra.channel.ID, ra.usedKey.ID, ra.channel.Name)
+	span := ra.iter.StartAttempt(ra.channel.ID, ra.usedKey, ra.channel.Name)
 	defer func() {
 		for _, attempt := range ra.agentContinuations {
 			attempt.ChannelID = ra.channel.ID
 			attempt.ChannelKeyID = ra.usedKey.ID
+			attempt.KeyRemark = ra.usedKey.Remark
 			attempt.ChannelName = ra.channel.Name
 			attempt.ModelName = ra.internalRequest.Model
 			ra.iter.RecordFollowup(attempt)
@@ -518,7 +524,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 		Written:           written,
 		ResetConversation: statusCode == http.StatusConflict && needsConversationRestart(relayErrorMessage(fwdErr)),
 		FirstTokenTimeout: firstTokenTimeout,
-		Err:               fmt.Errorf("channel %s failed: %v", ra.channel.Name, fwdErr),
+		Err:               fmt.Errorf("channel %s failed: %w", ra.channel.Name, fwdErr),
 		StatusCode:        statusCode,
 		RetryAfter:        ra.retryAfter,
 	}
@@ -564,12 +570,10 @@ func (ra *relayAttempt) forward() (int, error) {
 
 		shouldTryWS := false
 		// Passthrough is now handled by forwardViaHTTP via PassthroughCapable interface
-		if ra.internalRequest.IsOpenAIExactReplayRequest() {
-			shouldTryWS = false
-		} else if ra.c == nil {
+		if ra.c == nil && (ra.wsSessionID != "" || !ra.internalRequest.IsOpenAIExactReplayRequest()) {
 			wsMode := effectiveResponsesWSMode(ra.channel)
 			shouldTryWS = shouldEnableResponsesWS(ra.channel) && wsMode != responsesWSModeOff
-		} else if requiresUpstreamWSContinuation(ra.internalRequest) {
+		} else if !ra.internalRequest.IsOpenAIExactReplayRequest() && requiresUpstreamWSContinuation(ra.internalRequest) {
 			// Safety: HTTP ingress must not proactively use upstream WS for fresh requests,
 			// but an explicit continuation cannot be safely failovered as ordinary HTTP.
 			shouldTryWS = true
@@ -580,12 +584,15 @@ func (ra *relayAttempt) forward() (int, error) {
 			if statusCode != -1 {
 				return statusCode, err
 			}
-			if requiresUpstreamWSContinuation(ra.internalRequest) {
+			if ra.wsSessionID == "" && requiresUpstreamWSContinuation(ra.internalRequest) {
 				balancer.DeleteSticky(ra.apiKeyID, ra.requestModel)
 				return http.StatusConflict, fmt.Errorf("upstream continuation transport unavailable; please restart the conversation")
 			}
 			ra.metrics.SetWSRecovery(dbmodel.RelayLogWSRecoveryDowngrade)
 			// statusCode == -1 means WS not available, fall through to HTTP
+		}
+		if ra.wsSessionID != "" {
+			ra.prepareKnownWSReplay()
 		}
 	}
 
@@ -597,16 +604,12 @@ func (ra *relayAttempt) forward() (int, error) {
 func (ra *relayAttempt) forwardViaWS(ctx context.Context) (int, error) {
 	if ra.c == nil &&
 		effectiveResponsesWSMode(ra.channel) == responsesWSModePassthrough &&
-		!ra.internalRequest.IsOpenAIExactReplayRequest() &&
+		(ra.wsSessionID != "" || !ra.internalRequest.IsOpenAIExactReplayRequest()) &&
 		!helper.HasSemanticGroupParamOverride(ra.groupParamOverride) {
 		return ra.forwardViaWSPassthrough(ctx)
 	}
+	pc := ra.acquireUpstreamWS(ctx, false)
 	continuation := requiresUpstreamWSContinuation(ra.internalRequest)
-	preferredConnID := ""
-	if continuation {
-		preferredConnID, _ = getWSResponseConn(currentPreviousResponseID(ra.internalRequest))
-	}
-	pc := TryUpstreamWSWithPreference(ctx, ra.channel, ra.channel.GetBaseUrl(), ra.usedKey.ChannelKey, ra.usedKey.ID, ra.clientRequestHeaders(), preferredConnID)
 	if pc == nil {
 		log.Debugf("upstream WS unavailable for channel %s (key=%d, continuation=%t)", ra.channel.Name, ra.usedKey.ID, continuation)
 		return -1, nil // WS not available
@@ -650,6 +653,9 @@ func (ra *relayAttempt) forwardViaWS(ctx context.Context) (int, error) {
 		log.Debugf("upstream WS send failed before stream start (channel=%s, key=%d, continuation=%t, err=%v)",
 			ra.channel.Name, ra.usedKey.ID, continuation, err)
 		wsUpstreamPool.RemoveConn(pc)
+		if continuation && ra.wsSessionID != "" && isUpstreamWSConnectionBroken(err) {
+			return http.StatusConflict, fmt.Errorf("upstream continuation transport unavailable; please restart the conversation")
+		}
 		if isUpstreamWSConnectionBroken(err) {
 			log.Debugf("upstream WS send failure eligible for redial (channel=%s, key=%d, continuation=%t)",
 				ra.channel.Name, ra.usedKey.ID, continuation)
@@ -679,6 +685,9 @@ func (ra *relayAttempt) forwardViaWS(ctx context.Context) (int, error) {
 		log.Debugf("upstream WS stream failed (channel=%s, key=%d, continuation=%t, written=%t, status=%d, err=%v)",
 			ra.channel.Name, ra.usedKey.ID, continuation, ra.getStreamWriter().Written(), reader.StatusCode(), err)
 		if requiresUpstreamWSContinuation(ra.internalRequest) && !ra.streamPayloadWritten.Load() && shouldReconnectUpstreamWSBeforeReplay(err) {
+			if ra.wsSessionID != "" {
+				return http.StatusConflict, fmt.Errorf("upstream continuation transport unavailable; please restart the conversation")
+			}
 			log.Debugf("upstream WS stream failure eligible for reconnect before replay (channel=%s, key=%d, previous_response_id=%s)",
 				ra.channel.Name, ra.usedKey.ID, currentPreviousResponseID(ra.internalRequest))
 			statusCode, redialErr, recovered := ra.retryViaFreshUpstreamWS(ctx, reqBody)
@@ -696,16 +705,17 @@ func (ra *relayAttempt) forwardViaWS(ctx context.Context) (int, error) {
 		return reader.StatusCode(), err
 	}
 
+	ra.collectResponse()
+	ra.recordSuccessfulWSAffinity(pc)
 	reader.Close()
 	wsUpstreamPool.RecordWSSuccess(ra.channel.ID)
-	ra.recordSuccessfulWSAffinity(pc)
 	return 200, nil
 }
 
 func (ra *relayAttempt) retryViaFreshUpstreamWS(ctx context.Context, reqBody []byte) (int, error, bool) {
 	log.Debugf("attempting fresh upstream WS redial (channel=%s, key=%d, previous_response_id=%s)",
 		ra.channel.Name, ra.usedKey.ID, currentPreviousResponseID(ra.internalRequest))
-	redialed := TryUpstreamWS(ctx, ra.channel, ra.channel.GetBaseUrl(), ra.usedKey.ChannelKey, ra.usedKey.ID, ra.clientRequestHeaders(), true)
+	redialed := ra.acquireUpstreamWS(ctx, true)
 	if redialed == nil {
 		log.Debugf("fresh upstream WS redial unavailable (channel=%s, key=%d)", ra.channel.Name, ra.usedKey.ID)
 		return 0, nil, false
@@ -747,9 +757,10 @@ func (ra *relayAttempt) retryViaFreshUpstreamWS(ctx context.Context, reqBody []b
 	}
 	log.Debugf("fresh upstream WS redial succeeded (channel=%s, key=%d, previous_response_id=%s)",
 		ra.channel.Name, ra.usedKey.ID, currentPreviousResponseID(ra.internalRequest))
+	ra.collectResponse()
+	ra.recordSuccessfulWSAffinity(redialed)
 	reader.Close()
 	wsUpstreamPool.RecordWSSuccess(ra.channel.ID)
-	ra.recordSuccessfulWSAffinity(redialed)
 	return http.StatusOK, nil, true
 }
 
@@ -765,8 +776,11 @@ func isContinuationTransportFailure(err error) bool {
 }
 
 func (ra *relayAttempt) clientRequestHeaders() http.Header {
-	if ra == nil || ra.c == nil || ra.c.Request == nil {
+	if ra == nil {
 		return nil
+	}
+	if ra.c == nil || ra.c.Request == nil {
+		return ra.wsClientHeaders
 	}
 	return ra.c.Request.Header
 }
@@ -800,12 +814,12 @@ func (ra *relayAttempt) handleWSStreamResponseV2(ctx context.Context, reader *ws
 		OnFinish: func(ctx context.Context, _ []byte) error {
 			return ra.finishConvertedStream(ctx, completion)
 		},
-		Transform:           transform,
-		Writer:              ra.getStreamWriter(),
-		Context:             ctx,
-		FirstTokenTimeout:   firstTokenTimeout,
-		HeartbeatInterval:   streamHeartbeatInterval(),
-		FirstEventValidator: ra.firstEventValidator(),
+		Transform:         transform,
+		Writer:            ra.getStreamWriter(),
+		Context:           ctx,
+		FirstTokenTimeout: firstTokenTimeout,
+		HeartbeatInterval: streamHeartbeatInterval(),
+		InspectStart:      inspectSSEStart(ra.internalRequest.RawAPIFormat),
 		OnFirstToken: func() {
 			ra.metrics.SetFirstTokenTime(time.Now())
 			ra.stopFirstTokenTimer()
@@ -837,6 +851,9 @@ func (ra *relayAttempt) handleWSStreamResponseV2(ctx context.Context, reader *ws
 
 // forwardViaHTTP forwards the request using traditional HTTP.
 func (ra *relayAttempt) forwardViaHTTP(ctx context.Context) (int, error) {
+	if ra.isChatImagesRequest() {
+		return ra.forwardChatImages(ctx)
+	}
 	// Check for passthrough capability using interface
 	if pt, ok := ra.outAdapter.(model.PassthroughCapable); ok &&
 		!helper.HasSemanticGroupParamOverride(ra.groupParamOverride) &&
@@ -844,6 +861,9 @@ func (ra *relayAttempt) forwardViaHTTP(ctx context.Context) (int, error) {
 		pt.CanPassthrough(ra.internalRequest.RawAPIFormat) {
 		// Additional checks for OpenAI Responses edge cases
 		if ra.internalRequest.RawAPIFormat == model.APIFormatOpenAIResponse {
+			if ra.wsSessionID != "" && effectiveResponsesWSMode(ra.channel) != responsesWSModeTransform {
+				return ra.forwardViaHTTPPassthrough(ctx, pt)
+			}
 			if ra.c == nil || ra.internalRequest.IsOpenAIExactReplayRequest() || requiresUpstreamWSContinuation(ra.internalRequest) {
 				// Fall through to standard path
 			} else {
@@ -860,9 +880,13 @@ func (ra *relayAttempt) forwardViaHTTP(ctx context.Context) (int, error) {
 // forwardViaHTTPPassthrough handles unified passthrough for any PassthroughCapable transformer.
 func (ra *relayAttempt) forwardViaHTTPPassthrough(ctx context.Context, pt model.PassthroughCapable) (int, error) {
 	// Build request via TransformRequestRaw
+	body, err := ra.wsReplayPayload(ra.rawBody)
+	if err != nil {
+		return 0, err
+	}
 	outboundRequest, err := pt.TransformRequestRaw(
 		ctx,
-		ra.rawBody,
+		body,
 		ra.internalRequest.Model,
 		ra.channel.GetBaseUrl(),
 		ra.usedKey.ChannelKey,
@@ -905,17 +929,24 @@ func (ra *relayAttempt) forwardViaHTTPPassthrough(ctx context.Context, pt model.
 
 	// Branch: streaming vs non-streaming
 	if ra.internalRequest.Stream != nil && *ra.internalRequest.Stream {
+		if writer, ok := ra.streamWriter.(*WSStreamWriter); ok {
+			writer.rewriteFrame = ra.rewriteWSPassthroughDownstreamModel
+			defer func() { writer.rewriteFrame = nil }()
+		}
 		if err := ra.handleStreamResponsePassthroughV2(ctx, response, cfg); err != nil {
 			return 0, err
 		}
 		return response.StatusCode, nil
 	}
-	return response.StatusCode, ra.handleResponsePassthrough(ctx, response, cfg)
+	if err := ra.handleResponsePassthrough(ctx, response, cfg); err != nil {
+		return 0, err
+	}
+	return response.StatusCode, nil
 }
 
 // handleResponsePassthrough handles non-streaming passthrough responses.
 func (ra *relayAttempt) handleResponsePassthrough(ctx context.Context, response *http.Response, cfg model.PassthroughConfig) error {
-	if err := rejectUpstreamHTML(response); err != nil {
+	if err := validateUpstreamResponseBody(response); err != nil {
 		return err
 	}
 	body, err := io.ReadAll(response.Body)
@@ -983,6 +1014,10 @@ func (ra *relayAttempt) forwardViaHTTPStandard(ctx context.Context) (int, error)
 		if err != nil {
 			log.Warnf("failed to create request: %v", err)
 			return 0, fmt.Errorf("failed to create request: %w", err)
+		}
+		ra.relayKit = nil
+		if !developerRoleDowngraded {
+			ra.relayKit = ra.prepareRelayKit(ctx, attemptRequest, outboundRequest)
 		}
 		semanticTransformedBody, _ := readOutboundRequestBody(outboundRequest)
 		if err := ra.applyParamOverrideWithGroup(outboundRequest, rawGroupOverride); err != nil {
@@ -1079,6 +1114,8 @@ func (ra *relayAttempt) forwardViaHTTPStandard(ctx context.Context) (int, error)
 					return 0, fmt.Errorf("failed to prepare agent continuation: %w", err)
 				}
 				if guard != nil {
+					messages := ra.internalRequest.Messages
+					guard.afterTool = len(messages) > 0 && messages[len(messages)-1].Role == "tool"
 					source = guard
 					defer func() { ra.agentContinuations = guard.attempts() }()
 				}
@@ -1149,10 +1186,10 @@ func (ra *relayAttempt) applyParamOverrideWithGroup(outboundRequest *http.Reques
 
 // copyHeaders 复制请求头，过滤 hop-by-hop 头
 func (ra *relayAttempt) copyHeaders(outboundRequest *http.Request) {
-	if ra.c != nil {
-		for key, values := range ra.c.Request.Header {
+	if headers := ra.clientRequestHeaders(); headers != nil {
+		for key, values := range headers {
 			lowerKey := strings.ToLower(key)
-			if hopByHopHeaders[lowerKey] {
+			if hopByHopHeaders[lowerKey] || strings.HasPrefix(lowerKey, "sec-websocket-") {
 				continue
 			}
 			// anthropic-beta 需要与出站默认值合并去重，避免覆盖掉
@@ -1237,21 +1274,6 @@ func (ra *relayAttempt) sendRequestOnce(req *http.Request) (*http.Response, erro
 	return response, nil
 }
 
-// firstEventValidator returns a function that validates the first SSE event
-// before it is written to the client. If the first event is an upstream error,
-// the function returns an error so the StreamProcessor aborts before writing
-// anything, allowing the relay to retry on a different channel.
-func (ra *relayAttempt) firstEventValidator() func([]byte) error {
-	format := ra.internalRequest.RawAPIFormat
-	return func(output []byte) error {
-		if err := inspectFirstSSEEvent(format, output); err != nil {
-			log.Warnf("first event validation failed, will retry: %v", err)
-			return err
-		}
-		return nil
-	}
-}
-
 // handleStreamResponseV2 uses StreamProcessor for unified stream handling.
 func (ra *relayAttempt) handleStreamResponseV2(ctx context.Context, response *http.Response) error {
 	return ra.handleStreamResponseWithSourceV2(ctx, response, nil)
@@ -1279,6 +1301,9 @@ func (ra *relayAttempt) handleStreamResponseWithSourceV2(ctx context.Context, re
 		if err := completion.observe(data); err != nil {
 			return nil, err
 		}
+		if ra.relayKit != nil && ra.relayKit.stream != nil {
+			return ra.transformRelayKitStream(ctx, data)
+		}
 		return ra.transformStreamData(ctx, string(data))
 	}
 
@@ -1292,18 +1317,19 @@ func (ra *relayAttempt) handleStreamResponseWithSourceV2(ctx context.Context, re
 	if source == nil {
 		source = stream.NewSSESource(response.Body, maxSSEEventSize)
 	}
+	writer := ra.getStreamWriter()
 	processor := stream.NewStreamProcessor(stream.StreamConfig{
 		Source:   source,
 		Complete: completion.complete,
 		OnFinish: func(ctx context.Context, _ []byte) error {
 			return ra.finishConvertedStream(ctx, completion)
 		},
-		Transform:           transform,
-		Writer:              ra.getStreamWriter(),
-		Context:             ctx,
-		FirstTokenTimeout:   firstTokenTimeout,
-		HeartbeatInterval:   streamHeartbeatInterval(),
-		FirstEventValidator: ra.firstEventValidator(),
+		Transform:         transform,
+		Writer:            writer,
+		Context:           ctx,
+		FirstTokenTimeout: firstTokenTimeout,
+		HeartbeatInterval: streamHeartbeatInterval(),
+		InspectStart:      inspectSSEStart(ra.internalRequest.RawAPIFormat),
 		OnFirstToken: func() {
 			ra.metrics.SetFirstTokenTime(time.Now())
 			ra.stopFirstTokenTimer()
@@ -1316,6 +1342,9 @@ func (ra *relayAttempt) handleStreamResponseWithSourceV2(ctx context.Context, re
 	// Track payload written for metrics collection
 	if processor.PayloadWritten() {
 		ra.streamPayloadWritten.Store(true)
+		if ctx.Err() == nil && !completion.complete() && (errors.Is(err, stream.ErrUpstreamStreamRead) || errors.Is(err, stream.ErrIncompleteUpstreamStream)) {
+			ra.writeOpenAIStreamFailure(ctx, writer)
+		}
 	}
 
 	// Handle first token timeout specifically
@@ -1359,15 +1388,15 @@ func (ra *relayAttempt) handleStreamResponsePassthroughV2(ctx context.Context, r
 
 	// Create StreamProcessor
 	processor := stream.NewStreamProcessor(stream.StreamConfig{
-		Source:              stream.NewRawSource(response.Body, 32*1024),
-		Transform:           nil, // Passthrough: no transformation
-		Writer:              ra.getStreamWriter(),
-		Context:             ctx,
-		FirstTokenTimeout:   firstTokenTimeout,
-		HeartbeatInterval:   streamHeartbeatInterval(),
-		FirstEventValidator: ra.firstEventValidator(),
-		BufferRawStream:     true,
-		TerminalEvents:      cfg.TerminalEvents,
+		Source:            stream.NewRawSource(response.Body, 32*1024),
+		Transform:         nil, // Passthrough: no transformation
+		Writer:            ra.getStreamWriter(),
+		Context:           ctx,
+		FirstTokenTimeout: firstTokenTimeout,
+		HeartbeatInterval: streamHeartbeatInterval(),
+		InspectStart:      inspectSSEStart(ra.internalRequest.RawAPIFormat),
+		BufferRawStream:   true,
+		TerminalEvents:    cfg.TerminalEvents,
 		OnFirstToken: func() {
 			ra.metrics.SetFirstTokenTime(time.Now())
 			ra.stopFirstTokenTimer()
@@ -1399,9 +1428,9 @@ func (ra *relayAttempt) handleStreamResponsePassthroughV2(ctx context.Context, r
 				if json.Unmarshal([]byte(event.Data), &probe) != nil {
 					continue
 				}
-				if probe.Type == "error" || probe.Type == "response.failed" || probe.Type == "response.incomplete" ||
+				if event.Type == "error" || probe.Type == "error" || probe.Type == "response.failed" || probe.Type == "response.incomplete" ||
 					probe.Type == "response.cancelled" || probe.Type == "response.canceled" || probe.Error != nil {
-					if err := inspectFirstSSEEvent(ra.internalRequest.RawAPIFormat, []byte("event: "+event.Type+"\ndata: "+event.Data+"\n\n")); err != nil {
+					if err := inspectSSEEventError(ra.internalRequest.RawAPIFormat, event.Type, []byte(event.Data)); err != nil {
 						return err
 					}
 				}
@@ -1557,13 +1586,15 @@ func (ra *relayAttempt) encodeInboundStreamResponse(ctx context.Context, interna
 
 // handleResponse 处理非流式响应
 func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Response) error {
-	if err := rejectUpstreamHTML(response); err != nil {
+	if err := validateUpstreamResponseBody(response); err != nil {
 		return err
 	}
-	internalResponse, err := ra.outAdapter.TransformResponse(ctx, response)
+	if ra.relayKit != nil {
+		return ra.handleRelayKitResponse(ctx, response)
+	}
+	internalResponse, err := ra.decodeUpstreamResponse(ctx, response)
 	if err != nil {
-		log.Warnf("failed to transform response: %v", err)
-		return fmt.Errorf("failed to transform outbound response: %w", err)
+		return err
 	}
 
 	inResponse, err := ra.inAdapter.TransformResponse(ctx, internalResponse)
@@ -1584,7 +1615,13 @@ func (ra *relayAttempt) collectResponse() {
 	if !ra.responseCollected.CompareAndSwap(false, true) {
 		return
 	}
-	internalResponse, err := ra.inAdapter.GetInternalResponse(ra.requestContext())
+	var internalResponse *model.InternalLLMResponse
+	var err error
+	if ra.relayKit != nil && ra.relayKit.stream != nil {
+		internalResponse = ra.relayKit.aggregator.BuildAndReset()
+	} else {
+		internalResponse, err = ra.inAdapter.GetInternalResponse(ra.requestContext())
+	}
 	if err != nil {
 		log.Debugf("collectResponse: failed to get internal response: %v", err)
 		return
@@ -1592,6 +1629,10 @@ func (ra *relayAttempt) collectResponse() {
 	if internalResponse == nil {
 		log.Debugf("collectResponse: internal response is nil (stream may not be complete)")
 		return
+	}
+	if ra.relayKit != nil && ra.relayKit.responseID != "" {
+		internalResponse.ID = ra.relayKit.responseID
+		internalResponse.RawResponsesOutputItems = ra.relayKit.responseOutput
 	}
 
 	actualModel := strings.TrimSpace(internalResponse.Model)

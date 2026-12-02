@@ -52,8 +52,14 @@ func (ra *relayAttempt) attachFirstTokenBudget(req *http.Request) *http.Request 
 	if req == nil || !ra.shouldUseFirstTokenBudget() {
 		return req
 	}
+	return req.WithContext(ra.startFirstTokenBudget(req.Context()))
+}
 
-	ctx, cancel := context.WithCancelCause(req.Context())
+func (ra *relayAttempt) startFirstTokenBudget(parent context.Context) context.Context {
+	if !ra.shouldUseFirstTokenBudget() {
+		return parent
+	}
+	ctx, cancel := context.WithCancelCause(parent)
 	budget := &firstTokenBudget{ctx: ctx, cancel: cancel}
 	budget.timer = time.AfterFunc(time.Duration(ra.firstTokenTimeOutSec)*time.Second, func() {
 		budget.mu.Lock()
@@ -64,7 +70,7 @@ func (ra *relayAttempt) attachFirstTokenBudget(req *http.Request) *http.Request 
 		cancel(errFirstTokenTimeout)
 	})
 	ra.firstTokenBudget = budget
-	return req.WithContext(ctx)
+	return ctx
 }
 
 func (ra *relayAttempt) shouldUseFirstTokenBudget() bool {

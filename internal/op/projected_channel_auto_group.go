@@ -139,7 +139,9 @@ func AutoGroupAllProjectedChannels(ctx context.Context) error {
 		if _, ok := bindingMap[id]; !ok {
 			continue
 		}
-		ChannelAutoGroupWithMode(&channel, mode, ctx)
+		if channel, visible := visibleSiteChannel(channel); visible {
+			ChannelAutoGroupWithMode(&channel, mode, ctx)
+		}
 	}
 	return nil
 }

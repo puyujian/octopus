@@ -17,6 +17,13 @@ import (
 )
 
 func ProjectAccount(ctx context.Context, accountID int) ([]int, error) {
+	lock := siteAccountKeyCreateLock(accountID)
+	lock.Lock()
+	defer lock.Unlock()
+	return projectAccount(ctx, accountID)
+}
+
+func projectAccount(ctx context.Context, accountID int) ([]int, error) {
 	siteRecord, account, err := loadSiteAccount(ctx, accountID)
 	if err != nil {
 		return nil, err
@@ -97,8 +104,15 @@ func ProjectAccount(ctx context.Context, accountID int) ([]int, error) {
 		return nil, err
 	}
 	bindingMap := make(map[string]model.SiteChannelBinding, len(existingBindings))
+	aggregate := len(groupMap) > 1
+	for _, token := range account.Tokens {
+		aggregate = aggregate || token.ModelLimits != nil
+	}
 	for _, binding := range existingBindings {
 		bindingMap[model.NormalizeSiteGroupKey(binding.GroupKey)] = binding
+		if channel, err := op.ChannelGet(binding.ChannelID, ctx); err == nil && channel.SiteProjection != nil {
+			aggregate = true
+		}
 	}
 
 	desiredKeys := make([]string, 0, len(groupMap))
@@ -170,7 +184,7 @@ func ProjectAccount(ctx context.Context, accountID int) ([]int, error) {
 				bindingMap[bindingKey] = binding
 				bindingChannelByKey[bindingKey] = channelPayload.ID
 				managedChannelIDs = append(managedChannelIDs, channelPayload.ID)
-				if effective := op.EffectiveProjectedChannelAutoGroup(channelPayload); effective != model.AutoGroupTypeNone {
+				if effective := op.EffectiveProjectedChannelAutoGroup(channelPayload); !aggregate && effective != model.AutoGroupTypeNone {
 					op.ChannelAutoGroupWithMode(&channelPayload, effective, ctx)
 				}
 				continue
@@ -195,7 +209,7 @@ func ProjectAccount(ctx context.Context, accountID int) ([]int, error) {
 				}
 				bindingChannelByKey[bindingKey] = channelPayload.ID
 				managedChannelIDs = append(managedChannelIDs, channelPayload.ID)
-				if effective := op.EffectiveProjectedChannelAutoGroup(channelPayload); effective != model.AutoGroupTypeNone {
+				if effective := op.EffectiveProjectedChannelAutoGroup(channelPayload); !aggregate && effective != model.AutoGroupTypeNone {
 					op.ChannelAutoGroupWithMode(&channelPayload, effective, ctx)
 				}
 				continue
@@ -221,7 +235,7 @@ func ProjectAccount(ctx context.Context, accountID int) ([]int, error) {
 			if err != nil {
 				return nil, err
 			}
-			if effective := op.EffectiveProjectedChannelAutoGroup(*updatedChannel); effective != model.AutoGroupTypeNone {
+			if effective := op.EffectiveProjectedChannelAutoGroup(*updatedChannel); !aggregate && effective != model.AutoGroupTypeNone {
 				op.ChannelAutoGroupWithMode(updatedChannel, effective, ctx)
 			}
 		}
@@ -238,7 +252,13 @@ func ProjectAccount(ctx context.Context, accountID int) ([]int, error) {
 			desiredSet[compositeBindingKey(groupKey, obType, shouldSplit)] = struct{}{}
 		}
 	}
-	if err := rewriteManagedGroupItemsForAccount(ctx, siteRecord, account, shouldSplit, groupMap, tokenGroups, account.Models, bindingChannelByKey); err != nil {
+	var entryID int
+	if aggregate {
+		entryID, err = publishSiteProjection(ctx, siteRecord, account, groupMap, tokenGroups, bindingChannelByKey)
+	} else {
+		err = rewriteManagedGroupItemsForAccount(ctx, siteRecord, account, shouldSplit, groupMap, tokenGroups, account.Models, bindingChannelByKey)
+	}
+	if err != nil {
 		return nil, err
 	}
 	for _, binding := range existingBindings {
@@ -253,6 +273,12 @@ func ProjectAccount(ctx context.Context, accountID int) ([]int, error) {
 			}
 			if err := op.ChannelEnabledManaged(binding.ChannelID, false, ctx); err != nil {
 				log.Warnf("failed to disable system-paused managed channel %d: %v", binding.ChannelID, err)
+			}
+			continue
+		}
+		if binding.ChannelID == entryID {
+			if err := op.ChannelEnabledManaged(entryID, false, ctx); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -279,6 +305,9 @@ func ProjectAccount(ctx context.Context, accountID int) ([]int, error) {
 		}
 	}
 
+	if entryID != 0 {
+		return []int{entryID}, nil
+	}
 	return managedChannelIDs, nil
 }
 
@@ -419,7 +448,7 @@ func resolveProjectedChannelBaseURL(siteRecord *model.Site, routeType model.Site
 // isUsableSiteToken reports whether a token can produce a projected channel
 // key: it must be ready, unmasked, and carry a non-empty normalized value.
 func isUsableSiteToken(token model.SiteToken) bool {
-	if !model.IsReadySiteToken(token) || model.IsMaskedSiteTokenValue(token.Token) {
+	if token.UpstreamDisabled || !model.IsReadySiteToken(token) || model.IsMaskedSiteTokenValue(token.Token) {
 		return false
 	}
 	return strings.TrimSpace(token.Token) != ""
@@ -429,7 +458,7 @@ func isUsableSiteToken(token model.SiteToken) bool {
 // keeping projection activation aligned with buildChannelKeys.
 func hasUsableToken(tokens []model.SiteToken) bool {
 	for _, token := range tokens {
-		if isUsableSiteToken(token) {
+		if token.Enabled && isUsableSiteToken(token) {
 			return true
 		}
 	}

@@ -26,6 +26,10 @@ var channelModelRoutesLock sync.Mutex
 func ChannelList(ctx context.Context) ([]model.Channel, error) {
 	channels := make([]model.Channel, 0, channelCache.Len())
 	for _, channel := range channelCache.GetAll() {
+		channel, visible := visibleSiteChannel(channel)
+		if !visible {
+			continue
+		}
 		normalizeChannelProxyFields(&channel)
 		channels = append(channels, channel)
 	}
@@ -581,10 +585,13 @@ func channelDel(id int, ctx context.Context, bypassManagedCheck bool) error {
 }
 
 func ChannelLLMList(ctx context.Context) ([]model.LLMChannel, error) {
-	channelsByID := channelCache.GetAll()
-	channelIDs := make([]int, 0, len(channelsByID))
-	for channelID := range channelsByID {
-		channelIDs = append(channelIDs, channelID)
+	channels, err := ChannelList(ctx)
+	if err != nil {
+		return nil, err
+	}
+	channelIDs := make([]int, 0, len(channels))
+	for _, channel := range channels {
+		channelIDs = append(channelIDs, channel.ID)
 	}
 	bindingMap, err := SiteChannelBindingMapByChannelIDs(channelIDs, ctx)
 	if err != nil {
@@ -594,7 +601,7 @@ func ChannelLLMList(ctx context.Context) ([]model.LLMChannel, error) {
 	accountCache := make(map[int]*model.SiteAccount)
 
 	models := []model.LLMChannel{}
-	for _, channel := range channelsByID {
+	for _, channel := range channels {
 		var binding *model.SiteChannelBinding
 		if item, ok := bindingMap[channel.ID]; ok {
 			copy := item

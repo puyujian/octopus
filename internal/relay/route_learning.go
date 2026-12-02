@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bestruirui/octopus/internal/channelroute"
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
 	sitesvc "github.com/bestruirui/octopus/internal/site"
@@ -41,11 +42,7 @@ func detectProtocolFallback(statusCode int, inboundType inbound.InboundType, err
 	if err == nil {
 		return outbound.OutboundTypeAuto, true
 	}
-	message := strings.ToLower(err.Error())
-	if strings.Contains(message, "invalid url") ||
-		strings.Contains(message, "not found") ||
-		strings.Contains(message, "unsupported endpoint") ||
-		strings.Contains(message, "method not allowed") {
+	if _, _, mismatch := channelroute.DetectMismatch(statusCode, err.Error()); mismatch {
 		return outbound.OutboundTypeAuto, true
 	}
 	return 0, false

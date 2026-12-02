@@ -25,6 +25,8 @@ var ErrEmptyUpstreamStream = errors.New("upstream stream ended without forwardin
 // Share the transformer error so callers can classify premature EOF with errors.Is.
 var ErrIncompleteUpstreamStream = llm.ErrStreamIncomplete
 
+var ErrUpstreamStreamRead = errors.New("stream read error")
+
 // StreamSource abstracts different event sources (SSE, WebSocket, raw bytes).
 type StreamSource interface {
 	// ReadEvent blocks until the next event is available or returns an error.
@@ -70,12 +72,9 @@ type StreamConfig struct {
 	// their contents. A transport EOF alone does not imply a complete response.
 	Complete func() bool
 
-	// First-event validation: if non-nil, called before the first payload is
-	// written to the client. Returning an error aborts the stream before any
-	// bytes reach the client, allowing the relay to retry on a different
-	// channel. The output passed to the validator is the already-transformed
-	// SSE byte slice that would be written.
-	FirstEventValidator func(output []byte) error
+	// InspectStart checks buffered SSE until the first output is ready to
+	// forward. An error before that point lets the relay try another channel.
+	InspectStart func(output []byte, atEOF bool) (ready bool, err error)
 
 	// Passthrough-specific
 	BufferRawStream bool                // Enable raw stream buffering for metrics
@@ -88,6 +87,7 @@ type StreamProcessor struct {
 
 	// State
 	rawBuffer      bytes.Buffer
+	startBuffer    bytes.Buffer
 	payloadWritten bool
 	firstToken     bool
 }
@@ -183,7 +183,7 @@ func (p *StreamProcessor) Run() error {
 				if p.config.Context.Err() != nil {
 					return p.handleDisconnect()
 				}
-				return fmt.Errorf("stream read error: %w", r.err)
+				return fmt.Errorf("%w: %w", ErrUpstreamStreamRead, r.err)
 			}
 
 			if len(r.data) == 0 {
@@ -238,24 +238,32 @@ func (p *StreamProcessor) processEvent(data []byte) error {
 		output = data // Passthrough
 	}
 
-	// Validate the first event before writing it to the client. This lets
-	// the relay detect upstream error events and retry on another channel
-	// instead of forwarding the error to the client.
-	if !p.payloadWritten && p.config.FirstEventValidator != nil {
-		if err := p.config.FirstEventValidator(output); err != nil {
-			return err
+	if !p.payloadWritten && p.config.InspectStart != nil {
+		p.startBuffer.Write(output)
+		ready, inspectErr := p.config.InspectStart(p.startBuffer.Bytes(), false)
+		if inspectErr != nil || !ready {
+			return inspectErr
 		}
+		output = p.startBuffer.Bytes()
+		p.startBuffer = bytes.Buffer{}
 	}
 
-	if _, err := p.config.Writer.Write(output); err != nil {
-		return fmt.Errorf("write error: %w", err)
+	if writeErr := p.writePayload(output); writeErr != nil {
+		return writeErr
 	}
-
-	p.payloadWritten = true
-	p.config.Writer.Flush()
 	if err != nil {
 		return fmt.Errorf("transform error: %w", err)
 	}
+	return nil
+}
+
+func (p *StreamProcessor) writePayload(output []byte) error {
+	written, err := p.config.Writer.Write(output)
+	p.payloadWritten = p.payloadWritten || written > 0
+	if err != nil {
+		return fmt.Errorf("write error: %w", err)
+	}
+	p.config.Writer.Flush()
 	return nil
 }
 
@@ -301,7 +309,22 @@ func (p *StreamProcessor) handleFirstTokenTimeout() error {
 // finalize completes the stream and calls OnFinish callback.
 func (p *StreamProcessor) finalize() error {
 	if !p.payloadWritten {
-		return ErrEmptyUpstreamStream
+		if p.startBuffer.Len() == 0 {
+			return ErrEmptyUpstreamStream
+		}
+		ready, err := p.config.InspectStart(p.startBuffer.Bytes(), true)
+		if err != nil {
+			return err
+		}
+		if !ready && (p.config.Complete == nil || !p.config.Complete()) {
+			return ErrIncompleteUpstreamStream
+		}
+		if err := p.writePayload(p.startBuffer.Bytes()); err != nil {
+			return err
+		}
+		if p.config.OnFirstToken != nil {
+			p.config.OnFirstToken()
+		}
 	}
 
 	log.Debugf("stream end (payload_written=%t)", p.payloadWritten)

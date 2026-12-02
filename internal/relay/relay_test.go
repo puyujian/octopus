@@ -266,6 +266,7 @@ func TestHandleStreamResponsePassthroughOpenAIResponsesClientCancelMidStream(t *
 		"",
 		`data: {"type":"response.output_text.delta","delta":"hello"}`,
 		"",
+		"",
 	}, "\n")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -591,13 +592,28 @@ func TestHandlerRejectsResponsesNativeToolsWithoutResponsesChannel(t *testing.T)
 }
 
 func TestHandlerFallsBackToNextChannelAfterFirstFailure(t *testing.T) {
+	t.Run("service unavailable", func(t *testing.T) {
+		testHandlerNonStreamFailover(t, http.StatusServiceUnavailable, `{"error":"upstream unavailable"}`)
+	})
+	t.Run("empty object", func(t *testing.T) {
+		testHandlerNonStreamFailover(t, http.StatusOK, `{}`)
+	})
+	t.Run("unrecognized response", func(t *testing.T) {
+		testHandlerNonStreamFailover(t, http.StatusOK, `{"success":true}`)
+	})
+}
+
+func testHandlerNonStreamFailover(t *testing.T, firstStatus int, firstBody string) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayTestDB(t)
 
 	var firstHits atomic.Int32
 	firstServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		firstHits.Add(1)
-		http.Error(w, `{"error":"upstream unavailable"}`, http.StatusServiceUnavailable)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(firstStatus)
+		_, _ = io.WriteString(w, firstBody)
 	}))
 	defer firstServer.Close()
 

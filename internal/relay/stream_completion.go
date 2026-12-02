@@ -108,6 +108,9 @@ func (ra *relayAttempt) finishConvertedStream(ctx context.Context, completion *u
 	if !completion.complete() {
 		return stream.ErrIncompleteUpstreamStream
 	}
+	if ra.relayKit != nil && ra.relayKit.stream != nil {
+		return ra.finishRelayKitStream(ctx)
+	}
 	if completion.done || ctx.Err() != nil {
 		return nil
 	}
@@ -121,4 +124,35 @@ func (ra *relayAttempt) finishConvertedStream(ctx context.Context, completion *u
 	}
 	writer.Flush()
 	return nil
+}
+
+func (ra *relayAttempt) writeOpenAIStreamFailure(ctx context.Context, writer stream.StreamWriter) {
+	switch ra.internalRequest.RawAPIFormat {
+	case model.APIFormatOpenAIChatCompletion, model.APIFormatOpenAIResponse:
+	default:
+		return
+	}
+	const message = "Upstream stream disconnected before completion"
+	if ra.relayKit != nil && ra.relayKit.stream != nil {
+		data := ra.relayKit.failStream("upstream_stream_error", message)
+		if len(data) > 0 {
+			if _, err := writer.Write(data); err == nil {
+				writer.Flush()
+			}
+			return
+		}
+	}
+	data, err := ra.inAdapter.TransformStream(ctx, &model.InternalLLMResponse{
+		Error: &model.ResponseError{Detail: model.ErrorDetail{
+			Type:    "upstream_stream_error",
+			Code:    "upstream_stream_error",
+			Message: message,
+		}},
+	})
+	if err != nil || len(data) == 0 {
+		return
+	}
+	if _, err := writer.Write(data); err == nil {
+		writer.Flush()
+	}
 }

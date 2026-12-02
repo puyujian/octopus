@@ -109,6 +109,7 @@ function mergeAdjacentAttempts(attempts: ChannelAttempt[]): MergedAttempt[] {
             last
             && last.channel_id === a.channel_id
             && last.channel_key_id === a.channel_key_id
+            && last.key_remark === a.key_remark
             && last.model_name === a.model_name
             && last.status === a.status
             && (last.msg ?? '') === (a.msg ?? '')
@@ -126,6 +127,11 @@ function mergeAdjacentAttempts(attempts: ChannelAttempt[]): MergedAttempt[] {
         });
     }
     return out;
+}
+
+function getAttemptKeyLabel(attempt: ChannelAttempt) {
+    if (attempt.status !== 'success' && attempt.status !== 'failed') return '';
+    return attempt.key_remark?.trim() || (attempt.channel_key_id ? `#${attempt.channel_key_id}` : '');
 }
 
 function makeDisableTargetKey(target: LogSiteActionTarget | null | undefined) {
@@ -300,6 +306,7 @@ function RetryBadgeWithTooltip({ channelName, brandColor, attempts }: RetryBadge
             <TooltipContent className="border bg-card p-2 min-w-[280px] shadow-sm rounded-3xl flex flex-col gap-1">
                 {merged.map((attempt, idx) => {
                     const statusMeta = getAttemptStatusMeta(attempt.status, t);
+                    const keyLabel = getAttemptKeyLabel(attempt);
 
                     return (
                         <div key={idx} className="flex flex-col w-full">
@@ -319,6 +326,11 @@ function RetryBadgeWithTooltip({ channelName, brandColor, attempts }: RetryBadge
                                     <span className="text-[10px] text-muted-foreground">
                                         {attempt.model_name} • {formatDuration(attempt.totalDuration)}
                                     </span>
+                                    {keyLabel && (
+                                        <span className="truncate text-[10px] text-muted-foreground" title={keyLabel}>
+                                            {t('upstreamKey', { key: keyLabel })}
+                                        </span>
+                                    )}
                                 </div>
                                 {attempt.repeat > 1 ? (
                                     <Badge variant="outline" className="shrink-0 h-5 px-1.5 text-[10px] font-semibold tabular-nums">
@@ -861,6 +873,7 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
                                                                             last
                                                                             && last.channel_id === a.channel_id
                                                                             && last.channel_key_id === a.channel_key_id
+                                                                            && last.key_remark === a.key_remark
                                                                             && last.model_name === a.model_name
                                                                             && last.status === a.status
                                                                             && (last.msg ?? '') === (a.msg ?? '')
@@ -883,6 +896,7 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
                                                                         const attemptTarget = attemptTargets[attempt.originalIndex] ?? null;
                                                                         const canDisableAttempt = attempt.status === 'failed' && !!attemptTarget?.can_disable_model;
                                                                         const sanitizedMsg = sanitizeErrorMessage(attempt.msg);
+                                                                        const keyLabel = getAttemptKeyLabel(attempt);
 
                                                                         return (
                                                                             <div
@@ -918,6 +932,11 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
                                                                                                 </Badge>
                                                                                             ) : null}
                                                                                         </div>
+                                                                                        {keyLabel && (
+                                                                                            <p className="mt-1 truncate text-muted-foreground" title={keyLabel}>
+                                                                                                {t('upstreamKey', { key: keyLabel })}
+                                                                                            </p>
+                                                                                        )}
                                                                                     </div>
                                                                                     <div className="ml-auto flex items-center gap-2 shrink-0">
                                                                                         <span className="text-muted-foreground tabular-nums font-mono">

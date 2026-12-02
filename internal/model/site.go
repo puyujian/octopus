@@ -279,17 +279,19 @@ const (
 )
 
 type SiteToken struct {
-	ID            int                  `json:"id" gorm:"primaryKey"`
-	SiteAccountID int                  `json:"site_account_id" gorm:"index;not null"`
-	Name          string               `json:"name"`
-	Token         string               `json:"token" gorm:"not null"`
-	ValueStatus   SiteTokenValueStatus `json:"value_status" gorm:"type:varchar(32);not null;default:'ready'"`
-	GroupKey      string               `json:"group_key" gorm:"size:128;index"`
-	GroupName     string               `json:"group_name"`
-	Enabled       bool                 `json:"enabled" gorm:"default:true"`
-	Source        string               `json:"source"`
-	IsDefault     bool                 `json:"is_default" gorm:"default:false"`
-	LastSyncAt    *time.Time           `json:"last_sync_at"`
+	ID               int                  `json:"id" gorm:"primaryKey"`
+	SiteAccountID    int                  `json:"site_account_id" gorm:"index;not null"`
+	Name             string               `json:"name"`
+	Token            string               `json:"token" gorm:"not null"`
+	ValueStatus      SiteTokenValueStatus `json:"value_status" gorm:"type:varchar(32);not null;default:'ready'"`
+	GroupKey         string               `json:"group_key" gorm:"size:128;index"`
+	GroupName        string               `json:"group_name"`
+	Enabled          bool                 `json:"enabled" gorm:"default:true"`
+	Source           string               `json:"source"`
+	IsDefault        bool                 `json:"is_default" gorm:"default:false"`
+	LastSyncAt       *time.Time           `json:"last_sync_at"`
+	ModelLimits      *string              `json:"model_limits,omitempty"`
+	UpstreamDisabled bool                 `json:"upstream_disabled,omitempty"`
 }
 
 type SiteUserGroup struct {

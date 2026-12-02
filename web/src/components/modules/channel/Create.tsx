@@ -97,7 +97,8 @@ export function CreateDialogContent() {
                         reset_learned_models: [],
                     });
                     setIsOpen(false);
-                }
+                },
+                onError: (error) => toast.error(error.message),
             });
     };
 

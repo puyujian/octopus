@@ -132,7 +132,10 @@
             "metrics": {
                 "requests": "Requests",
                 "tokens": "Tokens",
-                "waitTime": "Latency"
+                "waitTime": "Latency",
+                "cacheHits": "Logged cache hits",
+                "cacheHitRate": "Cache hit rate",
+                "cacheScope": "Based on successful requests in retained logs for the selected period"
             }
         },
         "rank": {
@@ -634,6 +637,14 @@
             "clear": "Clear",
             "moveUp": "Move up",
             "moveDown": "Move down",
+            "moveToTop": "Move {name} to first",
+            "moveToBottom": "Move {name} to last",
+            "dragItem": "Drag to reorder {name}",
+            "dragInstructions": "Press Space to pick up this model. Use the Up and Down arrows to move it. Press Space to drop it or Escape to cancel.",
+            "dragStarted": "Model picked up",
+            "dragPosition": "Position {position}",
+            "dragFinished": "Model placed at position {position}",
+            "dragCancelled": "Reordering cancelled",
             "selectChannel": "Channel",
             "selectModel": "Model"
         },
@@ -793,7 +804,10 @@
     },
     "log": {
         "list": {
-            "noMore": "No more logs"
+            "noMore": "No more logs",
+            "loadMore": "Load more logs",
+            "expandFailures": "Show {count} consecutive failures",
+            "collapseFailures": "Collapse {count} consecutive failures"
         },
         "card": {
             "error": "Error",
@@ -811,6 +825,7 @@
             "firstTokenTime": "First Token Time",
             "tokens": "tokens",
             "retryDetails": "Retry Details",
+            "upstreamKey": "Upstream key {key}",
             "attempts": "attempts",
             "success": "Success",
             "failed": "Failed",

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/bestruirui/octopus/internal/apperror"
 	"github.com/bestruirui/octopus/internal/model"
@@ -25,7 +26,7 @@ func isAlreadyCheckedInMessage(message string) bool {
 		strings.Contains(message, "签到过")
 }
 
-func syncAccountState(ctx context.Context, siteRecord *model.Site, account *model.SiteAccount) (*syncSnapshot, error) {
+func syncAccountState(ctx context.Context, siteRecord *model.Site, account *model.SiteAccount, createKeys bool) (*syncSnapshot, error) {
 	if siteRecord == nil || account == nil {
 		return nil, fmt.Errorf("site or account is nil")
 	}
@@ -33,7 +34,7 @@ func syncAccountState(ctx context.Context, siteRecord *model.Site, account *mode
 	case model.SitePlatformAnyRouter:
 		return syncAnyRouter(ctx, siteRecord, account)
 	case model.SitePlatformNewAPI, model.SitePlatformOneAPI, model.SitePlatformOneHub, model.SitePlatformDoneHub:
-		return syncManagementPlatform(ctx, siteRecord, account)
+		return syncManagementPlatform(ctx, createKeys, siteRecord, account)
 	case model.SitePlatformSub2API:
 		return syncSub2API(ctx, siteRecord, account)
 	case model.SitePlatformAPI:
@@ -77,7 +78,7 @@ func checkinAccountState(ctx context.Context, siteRecord *model.Site, account *m
 	}
 }
 
-func syncManagementPlatform(ctx context.Context, siteRecord *model.Site, account *model.SiteAccount) (*syncSnapshot, error) {
+func syncManagementPlatform(ctx context.Context, createKeys bool, siteRecord *model.Site, account *model.SiteAccount) (*syncSnapshot, error) {
 	if account.CredentialType == model.SiteCredentialTypeAPIKey {
 		return syncWithDirectToken(ctx, siteRecord, account, resolveDirectToken(account), "manual")
 	}
@@ -98,12 +99,24 @@ func syncManagementPlatform(ctx context.Context, siteRecord *model.Site, account
 	if len(tokens) == 0 && strings.TrimSpace(account.APIKey) != "" {
 		tokens = append(tokens, model.SiteToken{Name: "default", Token: strings.TrimSpace(account.APIKey), GroupKey: model.SiteDefaultGroupKey, GroupName: model.SiteDefaultGroupName, Enabled: true, Source: "fallback", IsDefault: true})
 	}
-	if len(tokens) == 0 {
+	var keyProblems map[string]string
+	if createKeys {
+		tokens, keyProblems = fillMissingSiteKeys(ctx, siteRecord, account, groups, tokens, func() ([]model.SiteToken, error) {
+			return fetchManagementTokens(ctx, siteRecord, account, accessToken)
+		})
+	}
+	tokens = mergePersistedSiteTokens(account.ID, account.Tokens, tokens, time.Now())
+	if len(tokens) == 0 && len(keyProblems) == 0 {
 		return nil, newMissingGroupKeyError(model.SiteDefaultGroupKey)
 	}
-
 	groups = mergeSiteGroups(groups, tokens)
 	groupTokens := pickModelTokensByGroup(tokens)
+	tokensByGroup := make(map[string][]model.SiteToken)
+	for _, token := range tokens {
+		if token.Enabled && isUsableSiteToken(token) {
+			tokensByGroup[token.GroupKey] = append(tokensByGroup[token.GroupKey], token)
+		}
+	}
 	sessionModelsLoaded := false
 	var cachedSessionModels []string
 	var cachedSessionModelsErr error
@@ -149,7 +162,7 @@ func syncManagementPlatform(ctx context.Context, siteRecord *model.Site, account
 		siteModelSourceSync,
 		func(token model.SiteToken, allowGlobalFallback bool) (siteModelFetchResult, error) {
 			if siteRecord.Platform == model.SitePlatformNewAPI {
-				return fetchManagementModels(ctx, siteRecord, account, accessToken, token, sessionFallbackFetcher)
+				return fetchManagementModels(ctx, siteRecord, account, token, tokensByGroup[token.GroupKey], sessionFallbackFetcher)
 			}
 			models, err := fetchModelsForSiteToken(ctx, siteRecord, account, token)
 			message := "上游当前没有可用模型"
@@ -161,6 +174,13 @@ func syncManagementPlatform(ctx context.Context, siteRecord *model.Site, account
 	)
 	siteModels = expandExplicitGroupModelsToGroups(siteModels, groups, tokens)
 	groupResults := finalizeSiteGroupSyncResults(account, groups, tokens, siteModels, tokenGroupResults)
+	for i := range groupResults {
+		if message := keyProblems[groupResults[i].GroupKey]; message != "" && !groupResults[i].HasKey {
+			groupResults[i].Status = siteGroupSyncStatusMissingKey
+			groupResults[i].Authoritative = false
+			groupResults[i].Message = message
+		}
+	}
 	status := buildSyncSnapshotStatus(groupResults)
 	balance, balanceUsed, todayIncome := fetchSiteAccountBalance(ctx, siteRecord, account, accessToken, firstManagedPlatformUserID(account))
 	message := buildSyncSnapshotMessage(groupResults)

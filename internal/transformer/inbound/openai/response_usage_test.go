@@ -81,7 +81,7 @@ func TestResponsesUsageAnthropicCache(t *testing.T) {
 		CacheCreation5mInputTokens: 20,
 		CacheCreation1hInputTokens: 10,
 	}
-	got := convertUsageToResponses(usage)
+	got := ConvertUsageToResponses(usage)
 	if got.InputTokens != 3707 || got.TotalTokens != 3715 || got.InputTokenDetails.CachedTokens != 3456 {
 		t.Fatalf("Anthropic's separate cache buckets must be counted once: %+v", got)
 	}

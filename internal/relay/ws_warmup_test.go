@@ -3,120 +3,205 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
-	"sync"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
-	"github.com/bestruirui/octopus/internal/relay/balancer"
 	"github.com/bestruirui/octopus/internal/transformer/outbound"
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
-func TestBestEffortWarmupUpstreamWSPrimesPoolAndSticky(t *testing.T) {
+func TestCodexWSPrewarmReplayAndConnectionOwnership(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayTestDB(t)
-	resetWSUpstreamPool()
+	if err := op.SettingSetString(model.SettingKeyResponsesWSEnabled, "true"); err != nil {
+		t.Fatal(err)
+	}
 
-	var accepted atomic.Int32
-	var acceptedOnce sync.Once
-	acceptedCh := make(chan struct{})
-	releaseCh := make(chan struct{})
-	var releaseOnce sync.Once
-	closedCh := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/responses" {
-			http.NotFound(w, r)
+	type upstreamTurn struct {
+		connection int
+		request    string
+	}
+	observed := make(chan upstreamTurn, 4)
+	httpRequests := make(chan string, 1)
+	var dials atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("X-Codex-Test"); got != "same-client-header" {
+			t.Errorf("upstream lost the client header: %q", got)
+		}
+		if r.URL.Path == "/http-only/v1/responses" {
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			httpRequests <- string(body)
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\",\"extension\":{\"model\":\"provider-model\",\"large\":9007199254740993}}\n\n")
+			fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_http\",\"model\":\"provider-model\",\"status\":\"completed\",\"output\":[]}}\n\n")
 			return
 		}
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
 		}
-		accepted.Add(1)
-		acceptedOnce.Do(func() { close(acceptedCh) })
-		defer func() {
-			conn.CloseNow()
-			close(closedCh)
-		}()
-		<-releaseCh
+		defer conn.CloseNow()
+		connection := int(dials.Add(1))
+		for turn := 1; ; turn++ {
+			_, request, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			observed <- upstreamTurn{connection: connection, request: string(request)}
+			id := fmt.Sprintf("resp_upstream_%d_%d", connection, turn)
+			for _, frame := range []string{
+				fmt.Sprintf(`{"type":"response.created","response":{"id":%q,"model":"provider-model","output":[]}}`, id),
+				`{"type":"response.output_text.delta","delta":"ok","extension":{"model":"provider-model","large":9007199254740993}}`,
+				fmt.Sprintf(`{"type":"response.completed","response":{"id":%q,"model":"provider-model","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}}`, id),
+			} {
+				if err := conn.Write(r.Context(), websocket.MessageText, []byte(frame)); err != nil {
+					return
+				}
+			}
+		}
 	}))
-	defer func() {
-		releaseOnce.Do(func() { close(releaseCh) })
-		server.Close()
-		resetWSUpstreamPool()
-	}()
+	defer upstream.Close()
 
-	channel := &model.Channel{
-		Name:     "relay-warmup-ws",
-		Type:     outbound.OutboundTypeOpenAIResponse,
-		Enabled:  true,
-		BaseUrls: []model.BaseUrl{{URL: server.URL + "/v1"}},
-		Model:    "warmup-model",
-		Keys:     []model.ChannelKey{{Enabled: true, ChannelKey: "warmup-key"}},
+	createGroup := func(name, basePath string) {
+		t.Helper()
+		channel := &model.Channel{
+			Name: name + "-upstream", Type: outbound.OutboundTypeOpenAIResponse, Enabled: true,
+			Model: "provider-model", WSMode: model.ChannelWSModePassthrough,
+			BaseUrls: []model.BaseUrl{{URL: upstream.URL + basePath}},
+			Keys:     []model.ChannelKey{{Enabled: true, ChannelKey: "test-key"}},
+		}
+		if err := op.ChannelCreate(channel, ctx); err != nil {
+			t.Fatal(err)
+		}
+		group := &model.Group{
+			Name: name, Mode: model.GroupModeFailover, FirstTokenTimeOut: 3,
+			Items: []model.GroupItem{{ChannelID: channel.ID, ModelName: channel.Model, Priority: 1, Weight: 1}},
+		}
+		if err := op.GroupCreate(group, ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := op.ChannelCreate(channel, ctx); err != nil {
-		t.Fatalf("ChannelCreate failed: %v", err)
+	createGroup("codex-ws", "/v1")
+	createGroup("codex-http", "/http-only/v1")
+	router := gin.New()
+	router.GET("/v1/responses", func(c *gin.Context) {
+		c.Set("api_key_id", 2001)
+		HandleWSResponse(c)
+	})
+	gateway := httptest.NewServer(router)
+	defer gateway.Close()
+
+	testCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	connect := func() *websocket.Conn {
+		conn, _, err := websocket.Dial(testCtx, "ws"+strings.TrimPrefix(gateway.URL, "http")+"/v1/responses",
+			&websocket.DialOptions{HTTPHeader: http.Header{"X-Codex-Test": {"same-client-header"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		return conn
+	}
+	run := func(conn *websocket.Conn, modelName, input, previous string, warmup bool) string {
+		t.Helper()
+		body := map[string]any{"type": "response.create", "model": modelName, "input": input, "extension": "keep-me"}
+		if previous != "" {
+			body["previous_response_id"] = previous
+		}
+		if warmup {
+			body["generate"] = false
+		}
+		payload, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Write(testCtx, websocket.MessageText, payload); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			_, raw, err := conn.Read(testCtx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			event := gjson.ParseBytes(raw)
+			switch event.Get("type").Str {
+			case "error":
+				t.Fatalf("unexpected error frame: %s", raw)
+			case "response.output_text.delta":
+				if event.Get("extension.model").Str != "provider-model" || event.Get("extension.large").Raw != "9007199254740993" {
+					t.Fatalf("native extension changed: %s", raw)
+				}
+			case "response.completed":
+				if event.Get("response.model").Str != modelName {
+					t.Fatalf("incorrect downstream model: %s", raw)
+				}
+				return event.Get("response.id").Str
+			}
+		}
+	}
+	nextObserved := func() upstreamTurn {
+		t.Helper()
+		select {
+		case turn := <-observed:
+			return turn
+		case <-testCtx.Done():
+			t.Fatal("upstream turn was not observed")
+			return upstreamTurn{}
+		}
 	}
 
-	group := &model.Group{Name: "relay-warmup-group", Mode: model.GroupModeFailover, SessionKeepTime: 60}
-	if err := op.GroupCreate(group, ctx); err != nil {
-		t.Fatalf("GroupCreate failed: %v", err)
+	first := connect()
+	defer first.CloseNow()
+	anchor := run(first, "codex-ws", "prewarm-input", "", true)
+	if anchor == "" || dials.Load() != 0 {
+		t.Fatalf("prewarm should complete locally: id=%q dials=%d", anchor, dials.Load())
 	}
-	if err := op.GroupItemAdd(&model.GroupItem{GroupID: group.ID, ChannelID: channel.ID, ModelName: "warmup-model", Priority: 1, Weight: 1}, ctx); err != nil {
-		t.Fatalf("GroupItemAdd failed: %v", err)
-	}
-
-	reqBody := map[string]json.RawMessage{
-		"model":    json.RawMessage(`"relay-warmup-group"`),
-		"generate": json.RawMessage(`false`),
-	}
-
-	if err := bestEffortWarmupUpstreamWS(context.Background(), 321, "", reqBody); err != nil {
-		t.Fatalf("bestEffortWarmupUpstreamWS failed: %v", err)
-	}
-	waitForWarmupAccepted(t, acceptedCh)
-	if accepted.Load() != 1 {
-		t.Fatalf("expected one upstream ws connection to be accepted, got %d", accepted.Load())
+	firstResponseID := run(first, "codex-ws", "real-turn", anchor, false)
+	replay := nextObserved()
+	if gjson.Get(replay.request, "previous_response_id").Exists() ||
+		!strings.Contains(replay.request, "prewarm-input") || !strings.Contains(replay.request, "real-turn") {
+		t.Fatalf("prewarm was not replayed as full history: %s", replay.request)
 	}
 
-	sticky := balancer.GetSticky(321, "relay-warmup-group", time.Minute)
-	if sticky == nil {
-		t.Fatalf("expected warmup to create sticky session")
-	}
-	if sticky.ChannelID != channel.ID || sticky.ChannelKeyID != channel.Keys[0].ID {
-		t.Fatalf("expected sticky to target warmed channel/key, got %#v", sticky)
+	run(first, "codex-ws", "native-continuation", firstResponseID, false)
+	native := nextObserved()
+	if native.connection != replay.connection || gjson.Get(native.request, "previous_response_id").Str != firstResponseID {
+		t.Fatalf("native continuation did not use its original socket: %+v", native)
 	}
 
-	pc := wsUpstreamPool.Get(newWSPoolKey(channel.ID, channel.Keys[0].ID, buildUpstreamWSHeaders(nil, channel, channel.Keys[0].ChannelKey)))
-	if pc == nil {
-		t.Fatalf("expected warmed upstream ws connection to be stored in pool")
+	second := connect()
+	defer second.CloseNow()
+	run(second, "codex-ws", "isolated-session", "", false)
+	if another := nextObserved(); another.connection == replay.connection {
+		t.Fatal("two incoming WebSocket sessions shared an upstream connection")
 	}
-	wsUpstreamPool.Put(pc)
-	releaseOnce.Do(func() { close(releaseCh) })
-	waitForWarmupConnectionClosed(t, closedCh)
-	wsUpstreamPool.Remove(pc.poolKey)
-}
 
-func waitForWarmupAccepted(t *testing.T, accepted <-chan struct{}) {
-	t.Helper()
+	run(second, "codex-http", "http-fallback", "", false)
 	select {
-	case <-accepted:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("timed out waiting for upstream ws warmup accept")
-	}
-}
-
-func waitForWarmupConnectionClosed(t *testing.T, closed <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-closed:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("timed out waiting for upstream ws warmup close")
+	case request := <-httpRequests:
+		if gjson.Get(request, "extension").Str != "keep-me" || gjson.Get(request, "model").Str != "provider-model" {
+			t.Fatalf("HTTP fallback changed the Responses payload: %s", request)
+		}
+	case <-testCtx.Done():
+		t.Fatal("no HTTP fallback request was observed")
 	}
 }

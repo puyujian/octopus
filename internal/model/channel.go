@@ -60,28 +60,43 @@ func (m ChannelWSMode) Normalize() ChannelWSMode {
 }
 
 type Channel struct {
-	ID            int                   `json:"id" gorm:"primaryKey"`
-	Name          string                `json:"name" gorm:"unique;not null"`
-	Type          outbound.OutboundType `json:"type"`
-	Enabled       bool                  `json:"enabled" gorm:"default:true"`
-	BaseUrls      []BaseUrl             `json:"base_urls" gorm:"serializer:json"`
-	Keys          []ChannelKey          `json:"keys" gorm:"foreignKey:ChannelID"`
-	Model         string                `json:"model"`
-	CustomModel   string                `json:"custom_model"`
-	ProxyMode     ProxyUsageMode        `json:"proxy_mode" gorm:"type:varchar(16);not null;default:'direct'"`
-	ProxyConfigID *int                  `json:"proxy_config_id"`
-	Proxy         bool                  `json:"-" gorm:"default:false"`
-	AutoSync      bool                  `json:"auto_sync" gorm:"default:false"`
-	AutoGroup     AutoGroupType         `json:"auto_group" gorm:"default:0"`
-	CustomHeader  []CustomHeader        `json:"custom_header" gorm:"serializer:json"`
-	WSMode        ChannelWSMode         `json:"ws_mode" gorm:"type:varchar(16);not null;default:'inherit'"`
-	ParamOverride *string               `json:"param_override"`
-	ChannelProxy  *string               `json:"-" gorm:"column:channel_proxy"`
-	Stats         *StatsChannel         `json:"stats,omitempty" gorm:"foreignKey:ChannelID"`
-	MatchRegex    *string               `json:"match_regex"`
-	ModelRoutes   ChannelModelRoutes    `json:"model_routes" gorm:"serializer:json;type:text"`
-	Managed       bool                  `json:"managed" gorm:"-"`
-	ManagedSource *ManagedChannelSource `json:"managed_source,omitempty" gorm:"-"`
+	ID             int                    `json:"id" gorm:"primaryKey"`
+	Name           string                 `json:"name" gorm:"unique;not null"`
+	Type           outbound.OutboundType  `json:"type"`
+	Enabled        bool                   `json:"enabled" gorm:"default:true"`
+	BaseUrls       []BaseUrl              `json:"base_urls" gorm:"serializer:json"`
+	Keys           []ChannelKey           `json:"keys" gorm:"foreignKey:ChannelID"`
+	Model          string                 `json:"model"`
+	CustomModel    string                 `json:"custom_model"`
+	ProxyMode      ProxyUsageMode         `json:"proxy_mode" gorm:"type:varchar(16);not null;default:'direct'"`
+	ProxyConfigID  *int                   `json:"proxy_config_id"`
+	Proxy          bool                   `json:"-" gorm:"default:false"`
+	AutoSync       bool                   `json:"auto_sync" gorm:"default:false"`
+	AutoGroup      AutoGroupType          `json:"auto_group" gorm:"default:0"`
+	CustomHeader   []CustomHeader         `json:"custom_header" gorm:"serializer:json"`
+	WSMode         ChannelWSMode          `json:"ws_mode" gorm:"type:varchar(16);not null;default:'inherit'"`
+	ParamOverride  *string                `json:"param_override"`
+	ChannelProxy   *string                `json:"-" gorm:"column:channel_proxy"`
+	Stats          *StatsChannel          `json:"stats,omitempty" gorm:"foreignKey:ChannelID"`
+	MatchRegex     *string                `json:"match_regex"`
+	ModelRoutes    ChannelModelRoutes     `json:"model_routes" gorm:"serializer:json;type:text"`
+	SiteProjection *SiteChannelProjection `json:"-" gorm:"serializer:json;type:text"`
+	Managed        bool                   `json:"managed" gorm:"-"`
+	ManagedSource  *ManagedChannelSource  `json:"managed_source,omitempty" gorm:"-"`
+}
+
+// SiteChannelProjection keeps the entry channel separate from the upstream
+// group channels used to execute requests. Only the entry carries the catalog.
+type SiteChannelProjection struct {
+	EntryID int                             `json:"entry_id"`
+	Name    string                          `json:"name,omitempty"`
+	Models  map[string][]SiteModelCandidate `json:"models,omitempty"`
+}
+
+type SiteModelCandidate struct {
+	ChannelID int      `json:"channel_id"`
+	Ratio     *float64 `json:"ratio,omitempty"`
+	KeyIDs    []int    `json:"key_ids,omitempty"`
 }
 
 // ChannelModelRoutes stores only sparse routing state. Inferred routes are

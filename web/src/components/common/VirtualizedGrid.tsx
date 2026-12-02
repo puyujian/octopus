@@ -233,11 +233,7 @@ export function VirtualizedGrid<T>({
                                     ref={rowVirtualizer.measureElement}
                                     className="absolute left-0 w-full"
                                     style={{
-                                        // Use `top` instead of `transform: translateY` so the row
-                                        // does NOT establish a containing block for fixed-positioned
-                                        // descendants. Otherwise @hello-pangea/dnd's drag clone
-                                        // (position: fixed) gets re-anchored to the row and shifts
-                                        // by the row's viewport left offset.
+                                        // Keep fixed-position descendants anchored to the viewport.
                                         top: `${virtualRow.start}px`,
                                     }}
                                 >

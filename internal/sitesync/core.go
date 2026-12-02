@@ -2,7 +2,6 @@ package sitesync
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,12 +30,19 @@ type siteBatchAccount struct {
 }
 
 func SyncAccount(ctx context.Context, accountID int) (*model.SiteSyncResult, error) {
+	lock := siteAccountKeyCreateLock(accountID)
+	lock.Lock()
+	defer lock.Unlock()
+	return syncAccount(ctx, accountID, true)
+}
+
+func syncAccount(ctx context.Context, accountID int, createKeys bool) (*model.SiteSyncResult, error) {
 	siteRecord, account, err := loadSiteAccount(ctx, accountID)
 	if err != nil {
 		return nil, sanitizeSiteError(err)
 	}
 
-	snapshot, syncErr := syncAccountState(ctx, siteRecord, account)
+	snapshot, syncErr := syncAccountState(ctx, siteRecord, account, createKeys)
 	if snapshot == nil && syncErr != nil {
 		message := sanitizeSiteStatusMessage(syncErr)
 		updateErr := updateAccountSyncState(ctx, account.ID, model.SiteExecutionStatusFailed, message, "")
@@ -53,7 +59,7 @@ func SyncAccount(ctx context.Context, accountID int) (*model.SiteSyncResult, err
 		return nil, sanitizeSiteError(err)
 	}
 
-	channelIDs, err := ProjectAccount(ctx, account.ID)
+	channelIDs, err := projectAccount(ctx, account.ID)
 	if err != nil {
 		return nil, sanitizeSiteError(err)
 	}
@@ -62,7 +68,7 @@ func SyncAccount(ctx context.Context, accountID int) (*model.SiteSyncResult, err
 	for _, item := range snapshot.models {
 		modelNames = append(modelNames, item.ModelName)
 	}
-	slices.Sort(modelNames)
+	modelNames = normalizeModelNames(modelNames)
 
 	result := &model.SiteSyncResult{
 		AccountID:       account.ID,
@@ -71,7 +77,7 @@ func SyncAccount(ctx context.Context, accountID int) (*model.SiteSyncResult, err
 		ChannelCount:    len(channelIDs),
 		GroupCount:      len(snapshot.groups),
 		TokenCount:      len(snapshot.tokens),
-		ModelCount:      len(snapshot.models),
+		ModelCount:      len(modelNames),
 		ManagedChannels: channelIDs,
 		Models:          modelNames,
 		GroupResults:    exportSiteSyncGroupResults(snapshot.groupResults),

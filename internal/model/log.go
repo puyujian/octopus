@@ -14,6 +14,7 @@ const (
 type ChannelAttempt struct {
 	ChannelID    int           `json:"channel_id"`
 	ChannelKeyID int           `json:"channel_key_id,omitempty"`
+	KeyRemark    string        `json:"key_remark,omitempty"`
 	ChannelName  string        `json:"channel_name"`
 	ModelName    string        `json:"model_name"`
 	AttemptNum   int           `json:"attempt_num"`

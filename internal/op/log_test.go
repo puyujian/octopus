@@ -30,6 +30,38 @@ func resetRelayLogStateForTest() {
 	}
 }
 
+func TestStatsCacheSummaryUsesBillingBreakdownAndRetainedLogs(t *testing.T) {
+	ctx := setupSiteOpTestDB(t)
+	since := time.Date(2026, time.January, 12, 0, 0, 0, 0, time.UTC)
+	fresh, cached, uncached, written := 60, 40, 10, 20
+	logs := []model.RelayLog{
+		{ID: 1, Time: since.Unix(), Success: true, InputTokens: 100, BillInputTokens: &fresh, CacheReadTokens: &cached},
+		{ID: 2, Time: since.Unix(), Success: true, InputTokens: 10, BillInputTokens: &uncached, CacheReadTokens: &cached, CacheWriteTokens: &written},
+		{ID: 3, Time: since.Unix(), Success: true, InputTokens: 50},
+		{ID: 4, Time: since.Add(-time.Minute).Unix(), Success: true, InputTokens: 50, CacheReadTokens: &cached},
+		{ID: 5, Time: since.Unix(), Success: false, InputTokens: 100, CacheReadTokens: &cached},
+	}
+	if err := dbpkg.GetDB().WithContext(ctx).Create(&logs).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		since time.Time
+		want  CacheUsageSummary
+	}{
+		{since, CacheUsageSummary{InputTokens: 220, CacheReadTokens: 80}},
+		{time.Time{}, CacheUsageSummary{InputTokens: 270, CacheReadTokens: 120}},
+		{since.Add(time.Hour), CacheUsageSummary{}},
+	} {
+		got, err := StatsCacheSummary(ctx, tc.since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("StatsCacheSummary(%v) = %+v, want %+v", tc.since, got, tc.want)
+		}
+	}
+}
+
 func TestRelayLogAddQueuesWithoutDBWrite(t *testing.T) {
 	ctx := setupSiteOpTestDB(t)
 	if err := settingRefreshCache(ctx); err != nil {

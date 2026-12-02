@@ -60,7 +60,7 @@ func TestSyncManagementPlatformDiscoversNewAPIUserID(t *testing.T) {
 	}))
 	defer server.Close()
 
-	snapshot, err := syncManagementPlatform(context.Background(), &model.Site{
+	snapshot, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -124,7 +124,7 @@ func TestSyncManagementPlatformUsesStoredNewAPIUserID(t *testing.T) {
 	defer server.Close()
 
 	platformUserID := 7788
-	snapshot, err := syncManagementPlatform(context.Background(), &model.Site{
+	snapshot, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -186,7 +186,7 @@ func TestSyncManagementPlatformUsesV1ModelsWhenRootModelEndpointReturnsHTML(t *t
 	}))
 	defer server.Close()
 
-	snapshot, err := syncManagementPlatform(context.Background(), &model.Site{
+	snapshot, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -266,7 +266,7 @@ func TestSyncManagementPlatformFallsBackToUserModelsWhenTokenModelsUnavailable(t
 	}))
 	defer server.Close()
 
-	snapshot, err := syncManagementPlatform(context.Background(), &model.Site{
+	snapshot, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -327,7 +327,7 @@ func TestSyncManagementPlatformDoesNotFallbackWithoutExplicitGroupMatch(t *testi
 	}))
 	defer server.Close()
 
-	_, err := syncManagementPlatform(context.Background(), &model.Site{
+	_, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -375,7 +375,7 @@ func TestSyncManagementPlatformPrefersStableGroupErrorOverHTMLSummary(t *testing
 	}))
 	defer server.Close()
 
-	_, err := syncManagementPlatform(context.Background(), &model.Site{
+	_, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -414,7 +414,7 @@ func TestSyncManagementPlatformReturnsStableMissingGroupKeyError(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := syncManagementPlatform(context.Background(), &model.Site{
+	_, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -474,7 +474,7 @@ func TestSyncManagementPlatformFallsBackUsingAvailableModelExplicitGroups(t *tes
 	}))
 	defer server.Close()
 
-	snapshot, err := syncManagementPlatform(context.Background(), &model.Site{
+	snapshot, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -529,7 +529,7 @@ func TestSyncManagementPlatformMarksAllGroupsEmptyWhenSessionModelsAreEmpty(t *t
 	}))
 	defer server.Close()
 
-	snapshot, err := syncManagementPlatform(context.Background(), &model.Site{
+	snapshot, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -617,7 +617,7 @@ func TestSyncManagementPlatformFallsBackPerFailedGroupWithoutOverwritingExactMod
 	}))
 	defer server.Close()
 
-	snapshot, err := syncManagementPlatform(context.Background(), &model.Site{
+	snapshot, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -704,7 +704,7 @@ func TestSyncManagementPlatformReturnsPartialWhenSomeGroupsRemainUnresolved(t *t
 	}))
 	defer server.Close()
 
-	snapshot, err := syncManagementPlatform(context.Background(), &model.Site{
+	snapshot, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -790,7 +790,7 @@ func TestSyncManagementPlatformCachesFallbackUserModelsAcrossFailedGroups(t *tes
 	}))
 	defer server.Close()
 
-	snapshot, err := syncManagementPlatform(context.Background(), &model.Site{
+	snapshot, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -857,7 +857,7 @@ func TestSyncManagementPlatformAssignsModelsPerTokenGroup(t *testing.T) {
 	}))
 	defer server.Close()
 
-	snapshot, err := syncManagementPlatform(context.Background(), &model.Site{
+	snapshot, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -921,7 +921,7 @@ func TestSyncManagementPlatformAppliesPricingRouteMetadata(t *testing.T) {
 	}))
 	defer server.Close()
 
-	snapshot, err := syncManagementPlatform(context.Background(), &model.Site{
+	snapshot, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -988,7 +988,7 @@ func TestSyncManagementPlatformExpandsModelsToExplicitGroupsWithoutKey(t *testin
 	}))
 	defer server.Close()
 
-	snapshot, err := syncManagementPlatform(context.Background(), &model.Site{
+	snapshot, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{
@@ -1052,7 +1052,7 @@ func TestSyncManagementPlatformAddsHeuristicResponsesForGPT5(t *testing.T) {
 	}))
 	defer server.Close()
 
-	snapshot, err := syncManagementPlatform(context.Background(), &model.Site{
+	snapshot, err := syncManagementPlatform(context.Background(), true, &model.Site{
 		Platform: model.SitePlatformNewAPI,
 		BaseURL:  server.URL,
 	}, &model.SiteAccount{

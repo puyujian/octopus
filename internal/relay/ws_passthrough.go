@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,10 +12,12 @@ import (
 
 	"github.com/bestruirui/octopus/internal/helper"
 	dbmodel "github.com/bestruirui/octopus/internal/model"
+	"github.com/bestruirui/octopus/internal/relay/stream"
 	transformerModel "github.com/bestruirui/octopus/internal/transformer/model"
 	openaiOutbound "github.com/bestruirui/octopus/internal/transformer/outbound/openai"
-	"github.com/bestruirui/octopus/internal/utils/log"
 	"github.com/coder/websocket"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 type wsPassthroughStats struct {
@@ -55,106 +58,94 @@ func (e *wsUpstreamEventError) Error() string {
 	return strings.Join(parts, ", ")
 }
 
-func (ra *relayAttempt) forwardViaWSPassthrough(ctx context.Context) (int, error) {
-	continuation := requiresUpstreamWSContinuation(ra.internalRequest)
-	preferredConnID := ""
-	if continuation {
-		preferredConnID, _ = getWSResponseConn(currentPreviousResponseID(ra.internalRequest))
-	}
-	pc := TryUpstreamWSWithPreference(ctx, ra.channel, ra.channel.GetBaseUrl(), ra.usedKey.ChannelKey, ra.usedKey.ID, ra.clientRequestHeaders(), preferredConnID)
-	if pc == nil {
-		log.Debugf("upstream WS passthrough unavailable for channel %s (key=%d, continuation=%t)", ra.channel.Name, ra.usedKey.ID, continuation)
-		return -1, nil
-	}
+func (ra *relayAttempt) forwardViaWSPassthrough(parent context.Context) (int, error) {
+	ctx := ra.startFirstTokenBudget(parent)
+	defer ra.closeFirstTokenBudget()
 
-	payload, err := ra.buildWSPassthroughRequestPayload()
-	if err != nil {
-		wsUpstreamPool.Put(pc)
-		return 0, err
-	}
-	ra.metrics.SetTransportRequestPayload(payload, ra.internalRequest.Model)
-	if err := wsUpstreamPool.SendRaw(ctx, pc, payload); err != nil {
-		log.Warnf("upstream WS passthrough send failed for channel %s: %v", ra.channel.Name, err)
-		wsUpstreamPool.RemoveConn(pc)
-		if isUpstreamWSConnectionBroken(err) {
-			statusCode, redialErr, recovered := ra.retryViaFreshUpstreamWSPassthrough(ctx, payload)
-			if recovered || redialErr != nil {
-				return statusCode, redialErr
+	for redial := false; ; redial = true {
+		pc := ra.acquireUpstreamWS(ctx, redial)
+		if pc == nil {
+			if err := ra.firstTokenTimeoutIfNeeded(ctx, ctx.Err()); err != nil {
+				return 0, err
 			}
-			if continuation {
+			return -1, nil
+		}
+		continuation := requiresUpstreamWSContinuation(ra.internalRequest)
+		payload, err := ra.buildWSPassthroughRequestPayload()
+		if err != nil {
+			wsUpstreamPool.Put(pc)
+			return 0, err
+		}
+		ra.metrics.SetTransportRequestPayload(payload, ra.internalRequest.Model)
+		err = wsUpstreamPool.SendRaw(ctx, pc, payload)
+		if err == nil {
+			ra.metrics.UsedWS = true
+			ra.metrics.SetWSExecMode(dbmodel.RelayLogWSExecModePassthrough)
+			if ra.metrics.WSMode == nil {
+				ra.metrics.SetWSMode(defaultWSModeForRequest(ra.internalRequest))
+			}
+			if redial && ra.metrics.WSRecovery == nil {
+				ra.metrics.SetWSRecovery(dbmodel.RelayLogWSRecoveryReconnect)
+			}
+			var stats *wsPassthroughStats
+			stats, err = ra.handleWSPassthroughStream(ctx, pc)
+			ra.applyWSPassthroughStats(stats)
+		}
+		if err == nil {
+			ra.recordSuccessfulWSAffinity(pc)
+			wsUpstreamPool.Put(pc)
+			wsUpstreamPool.RecordWSSuccess(ra.channel.ID)
+			return http.StatusOK, nil
+		}
+		wsUpstreamPool.RemoveConn(pc)
+		written := ra.streamPayloadWritten.Load()
+		if timeoutErr := ra.firstTokenTimeoutIfNeeded(ctx, err); timeoutErr != nil {
+			if continuation && !written && ra.wsReplayState.ShouldUseLocalReplay(ra.internalRequest) {
 				return http.StatusConflict, fmt.Errorf("upstream continuation transport unavailable; please restart the conversation")
 			}
+			return 0, timeoutErr
 		}
-		wsUpstreamPool.RecordWSFailure(ra.channel.ID)
-		return -1, nil
-	}
-
-	ra.metrics.UsedWS = true
-	ra.metrics.SetWSExecMode(dbmodel.RelayLogWSExecModePassthrough)
-	if ra.metrics.WSMode == nil {
-		ra.metrics.SetWSMode(defaultWSModeForRequest(ra.internalRequest))
-	}
-	stats, err := ra.handleWSPassthroughStream(ctx, pc)
-	if err != nil {
-		ra.applyWSPassthroughStats(stats)
-		wsUpstreamPool.RemoveConn(pc)
-		if continuation && !ra.streamPayloadWritten.Load() && shouldReconnectUpstreamWSBeforeReplay(err) {
-			statusCode, redialErr, recovered := ra.retryViaFreshUpstreamWSPassthrough(ctx, payload)
-			if recovered || redialErr != nil {
-				return statusCode, redialErr
-			}
+		if parent.Err() != nil {
+			return 0, parent.Err()
 		}
-		if continuation && isContinuationTransportFailure(err) {
+		transportFailure := isUpstreamWSConnectionBroken(err) || errors.Is(err, stream.ErrIncompleteUpstreamStream)
+		if !written && continuation && isContinuationTransportFailure(err) && (ra.wsSessionID != "" || redial) {
 			return http.StatusConflict, fmt.Errorf("upstream continuation transport unavailable; please restart the conversation")
 		}
-		if ra.requestContext().Err() == nil {
+		if !written && transportFailure && !redial {
+			continue
+		}
+		if transportFailure {
 			wsUpstreamPool.RecordWSFailure(ra.channel.ID)
+			if !written {
+				return -1, nil
+			}
+		}
+		var upstreamError *wsUpstreamEventError
+		if errors.As(err, &upstreamError) {
+			if needsConversationRestart(relayErrorMessage(err)) {
+				return http.StatusConflict, err
+			}
+			if upstreamError.Status >= 400 {
+				return upstreamError.Status, err
+			}
 		}
 		return http.StatusBadGateway, err
 	}
-	wsUpstreamPool.Put(pc)
-	wsUpstreamPool.RecordWSSuccess(ra.channel.ID)
-	ra.applyWSPassthroughStats(stats)
-	ra.recordSuccessfulWSAffinity(pc)
-	return http.StatusOK, nil
 }
 
-func (ra *relayAttempt) retryViaFreshUpstreamWSPassthrough(ctx context.Context, payload []byte) (int, error, bool) {
-	redialed := TryUpstreamWSWithPreference(ctx, ra.channel, ra.channel.GetBaseUrl(), ra.usedKey.ChannelKey, ra.usedKey.ID, ra.clientRequestHeaders(), "", true)
-	if redialed == nil {
-		return 0, nil, false
+func (ra *relayAttempt) wsReplayPayload(body []byte) ([]byte, error) {
+	if ra.wsSessionID == "" || !ra.internalRequest.IsOpenAIExactReplayRequest() {
+		return body, nil
 	}
-	if err := wsUpstreamPool.SendRaw(ctx, redialed, payload); err != nil {
-		wsUpstreamPool.RemoveConn(redialed)
-		wsUpstreamPool.RecordWSFailure(ra.channel.ID)
-		if requiresUpstreamWSContinuation(ra.internalRequest) {
-			return http.StatusConflict, fmt.Errorf("upstream continuation transport unavailable; please restart the conversation"), true
-		}
-		return -1, nil, true
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, err
 	}
-	ra.metrics.UsedWS = true
-	ra.metrics.SetWSExecMode(dbmodel.RelayLogWSExecModePassthrough)
-	if ra.metrics.WSMode == nil {
-		ra.metrics.SetWSMode(defaultWSModeForRequest(ra.internalRequest))
-	}
-	ra.metrics.SetWSRecovery(dbmodel.RelayLogWSRecoveryReconnect)
-	stats, err := ra.handleWSPassthroughStream(ctx, redialed)
-	if err != nil {
-		ra.applyWSPassthroughStats(stats)
-		wsUpstreamPool.RemoveConn(redialed)
-		if requiresUpstreamWSContinuation(ra.internalRequest) && isContinuationTransportFailure(err) {
-			return http.StatusConflict, fmt.Errorf("upstream continuation transport unavailable; please restart the conversation"), true
-		}
-		if ra.requestContext().Err() == nil {
-			wsUpstreamPool.RecordWSFailure(ra.channel.ID)
-		}
-		return http.StatusBadGateway, err, true
-	}
-	wsUpstreamPool.Put(redialed)
-	wsUpstreamPool.RecordWSSuccess(ra.channel.ID)
-	ra.applyWSPassthroughStats(stats)
-	ra.recordSuccessfulWSAffinity(redialed)
-	return http.StatusOK, nil, true
+	payload["input"] = ra.internalRequest.OpenAIRawInputItems()
+	delete(payload, "previous_response_id")
+	delete(payload, "conversation")
+	return json.Marshal(payload)
 }
 
 func (ra *relayAttempt) buildWSPassthroughRequestPayload() ([]byte, error) {
@@ -166,6 +157,10 @@ func (ra *relayAttempt) buildWSPassthroughRequestPayload() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	body, err = ra.wsReplayPayload(body)
+	if err != nil {
+		return nil, err
 	}
 	body, err = helper.ApplyJSONParamOverrides(body, ra.channel.ParamOverride, ra.groupParamOverride)
 	if err != nil {
@@ -191,119 +186,87 @@ func (ra *relayAttempt) buildWSPassthroughRequestPayload() ([]byte, error) {
 func (ra *relayAttempt) handleWSPassthroughStream(ctx context.Context, pc *pooledConn) (*wsPassthroughStats, error) {
 	writer := ra.getStreamWriter()
 	stats := &wsPassthroughStats{}
-	firstEvent := true
-	dropDownstream := false
-	readCtx := ctx
+	var startup [][]byte
+	writeEvent := func(data []byte) error {
+		if err := writeWSPassthroughDownstream(writer, ra.rewriteWSPassthroughDownstreamModel(data)); err != nil {
+			return err
+		}
+		ra.streamPayloadWritten.Store(true)
+		return nil
+	}
+
 	for {
-		msgType, data, err := pc.conn.Read(readCtx)
+		msgType, data, err := pc.conn.Read(ctx)
 		if err != nil {
-			closeStatus := websocket.CloseStatus(err)
-			if closeStatus == websocket.StatusNormalClosure || closeStatus == websocket.StatusGoingAway {
-				if firstEvent {
-					return stats, fmt.Errorf("ws stream ended before first event")
-				}
-				return stats, nil
+			if status := websocket.CloseStatus(err); status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
+				return stats, stream.ErrIncompleteUpstreamStream
 			}
 			return stats, fmt.Errorf("ws passthrough read error: %w", err)
 		}
 		if msgType != websocket.MessageText {
 			continue
 		}
+
+		event := gjson.ParseBytes(data)
+		kind := event.Get("type").Str
 		observeWSPassthroughEvent(stats, data)
+		if stats.Error == nil && (isWSStreamErrorEvent(kind) || kind == "response.incomplete" ||
+			kind == "response.cancelled" || kind == "response.canceled") {
+			stats.Error = &wsUpstreamEventError{Type: kind, Message: kind}
+		}
 		if stats.Error != nil {
-			if !dropDownstream {
-				out := ra.rewriteWSPassthroughDownstreamModel(data)
-				if writeErr := writeWSPassthroughDownstream(ctx, writer, out); writeErr != nil {
-					log.Debugf("ws passthrough: failed to forward upstream error frame downstream (channel=%d, key=%d): %v", ra.channel.ID, ra.usedKey.ID, writeErr)
-				} else {
-					ra.streamPayloadWritten.Store(true)
+			if ra.streamPayloadWritten.Load() {
+				if err := writeEvent(data); err != nil {
+					return stats, err
 				}
 			}
 			return stats, stats.Error
 		}
-		if !dropDownstream {
-			out := ra.rewriteWSPassthroughDownstreamModel(data)
-			if writeErr := writeWSPassthroughDownstream(ctx, writer, out); writeErr != nil {
-				if isClientCancellation(ctx, writeErr) || isUpstreamWSConnectionBroken(writeErr) {
-					log.Debugf("ws passthrough downstream write failed; draining upstream (channel=%d, key=%d): %v", ra.channel.ID, ra.usedKey.ID, writeErr)
-					dropDownstream = true
-					ra.streamPayloadWritten.Store(true)
-					if readCtx == ctx && isClientCancellation(ctx, writeErr) {
-						drainCtx, drainCancel := context.WithTimeout(context.Background(), wsPassthroughDrainTimeout)
-						defer drainCancel()
-						readCtx = drainCtx
-					}
-					continue
-				}
-				return stats, writeErr
+
+		if !ra.streamPayloadWritten.Load() {
+			if isStreamStartupEvent(transformerModel.APIFormatOpenAIResponse, event) {
+				startup = append(startup, data)
+				continue
 			}
-			ra.streamPayloadWritten.Store(true)
+			ra.metrics.SetFirstTokenTime(time.Now())
+			ra.stopFirstTokenTimer()
+			for _, frame := range startup {
+				if err := writeEvent(frame); err != nil {
+					return stats, err
+				}
+			}
+			startup = nil
 		}
-		firstEvent = false
+		if err := writeEvent(data); err != nil {
+			return stats, err
+		}
 		if isWSPassthroughTerminal(data) {
 			return stats, nil
 		}
 	}
 }
 
-func writeWSPassthroughDownstream(ctx context.Context, writer StreamWriter, out []byte) error {
+func writeWSPassthroughDownstream(writer StreamWriter, out []byte) error {
 	if wsWriter, ok := writer.(*WSStreamWriter); ok {
-		writeCtx, cancel := context.WithTimeout(ctx, wsWriteTimeout)
-		writeErr := wsWriter.conn.Write(writeCtx, websocket.MessageText, out)
-		cancel()
-		return writeErr
+		return wsWriter.writeFrame(out)
 	}
-	if _, writeErr := writer.Write([]byte("data: " + string(out) + "\n\n")); writeErr != nil {
-		return writeErr
+	if _, err := writer.Write([]byte("data: " + string(out) + "\n\n")); err != nil {
+		return err
 	}
 	writer.Flush()
 	return nil
 }
 
 func (ra *relayAttempt) rewriteWSPassthroughDownstreamModel(data []byte) []byte {
-	if ra == nil || ra.internalRequest == nil || strings.TrimSpace(ra.requestModel) == "" || strings.TrimSpace(ra.internalRequest.Model) == strings.TrimSpace(ra.requestModel) {
+	if ra.requestModel == "" || ra.internalRequest.Model == ra.requestModel {
 		return data
 	}
-	var payload any
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return data
-	}
-	if replaceModelInJSONValue(payload, ra.internalRequest.Model, ra.requestModel) {
-		if rewritten, err := json.Marshal(payload); err == nil {
+	if gjson.GetBytes(data, "response.model").Str == ra.internalRequest.Model {
+		if rewritten, err := sjson.SetBytes(data, "response.model", ra.requestModel); err == nil {
 			return rewritten
 		}
 	}
 	return data
-}
-
-func replaceModelInJSONValue(value any, upstreamModel, downstreamModel string) bool {
-	switch v := value.(type) {
-	case map[string]any:
-		changed := false
-		for key, child := range v {
-			if key == "model" {
-				if s, ok := child.(string); ok && s == upstreamModel {
-					v[key] = downstreamModel
-					changed = true
-				}
-				continue
-			}
-			if replaceModelInJSONValue(child, upstreamModel, downstreamModel) {
-				changed = true
-			}
-		}
-		return changed
-	case []any:
-		changed := false
-		for _, child := range v {
-			if replaceModelInJSONValue(child, upstreamModel, downstreamModel) {
-				changed = true
-			}
-		}
-		return changed
-	default:
-		return false
-	}
 }
 
 func observeWSPassthroughEvent(stats *wsPassthroughStats, data []byte) {

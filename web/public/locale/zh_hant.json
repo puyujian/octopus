@@ -132,7 +132,10 @@
             "metrics": {
                 "requests": "請求",
                 "tokens": "Token",
-                "waitTime": "耗時"
+                "waitTime": "耗時",
+                "cacheHits": "日誌快取命中",
+                "cacheHitRate": "快取命中率",
+                "cacheScope": "按所選時段內保留的成功請求日誌統計"
             }
         },
         "rank": {
@@ -634,6 +637,14 @@
             "clear": "清空",
             "moveUp": "上移",
             "moveDown": "下移",
+            "moveToTop": "將 {name} 置頂",
+            "moveToBottom": "將 {name} 置底",
+            "dragItem": "拖曳 {name} 排序",
+            "dragInstructions": "按空白鍵拿起模型，用上下方向鍵移動，再按空白鍵放下。按 Esc 取消。",
+            "dragStarted": "已拿起模型",
+            "dragPosition": "第 {position} 位",
+            "dragFinished": "模型已放在第 {position} 位",
+            "dragCancelled": "已取消排序",
             "selectChannel": "供應源",
             "selectModel": "模型"
         },
@@ -793,7 +804,10 @@
     },
     "log": {
         "list": {
-            "noMore": "沒有更多日誌了"
+            "noMore": "沒有更多日誌了",
+            "loadMore": "載入更多日誌",
+            "expandFailures": "展開 {count} 則連續失敗",
+            "collapseFailures": "收合 {count} 則連續失敗"
         },
         "card": {
             "error": "錯誤",
@@ -811,6 +825,7 @@
             "firstTokenTime": "首字時間",
             "tokens": "tokens",
             "retryDetails": "重試詳情",
+            "upstreamKey": "上游 Key {key}",
             "attempts": "次嘗試",
             "success": "成功",
             "failed": "失敗",

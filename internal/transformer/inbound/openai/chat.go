@@ -49,7 +49,9 @@ func (i *ChatInbound) TransformStream(ctx context.Context, stream *model.Interna
 
 	// Handle the case where choices are empty but we need them to be present as an empty array
 	// This is to satisfy some clients (like Cherry Studio) that require choices field to be present
-	if len(stream.Choices) == 0 && stream.Object == "chat.completion.chunk" {
+	if stream.Error != nil {
+		body, err = json.Marshal(stream.Error)
+	} else if len(stream.Choices) == 0 && stream.Object == "chat.completion.chunk" {
 		type Alias model.InternalLLMResponse
 		aux := &struct {
 			*Alias

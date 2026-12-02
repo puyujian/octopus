@@ -119,6 +119,9 @@ func persistSyncSnapshot(ctx context.Context, accountID int, snapshot *syncSnaps
 				itemCopy := item
 				existing = &itemCopy
 				snapshot.groups[i].ProjectionDisabled = item.ProjectionDisabled
+				if snapshot.groups[i].RawPayload == "" {
+					snapshot.groups[i].RawPayload = item.RawPayload
+				}
 			}
 			if result, ok := groupResultMap[snapshot.groups[i].GroupKey]; ok {
 				applyPersistedGroupSyncState(&snapshot.groups[i], existing, result, now)
@@ -408,7 +411,9 @@ func mergeReadyIncomingSiteToken(incoming model.SiteToken, existingTokens []mode
 			continue
 		}
 		incoming.ID = existing.ID
-		incoming.Enabled = existing.Enabled
+		if model.IsReadySiteToken(existing) {
+			incoming.Enabled = existing.Enabled
+		}
 		if existing.ID != 0 {
 			usedExistingIDs[existing.ID] = struct{}{}
 		}

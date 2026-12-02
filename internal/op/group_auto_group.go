@@ -182,6 +182,10 @@ func RunGroupAutoGroup(channelIDs []int, ctx context.Context) error {
 	globalMode := ProjectedChannelGlobalAutoGroupMode()
 
 	for id, channel := range targets {
+		channel, visible := visibleSiteChannel(channel)
+		if !visible {
+			continue
+		}
 		_, managed := bindingMap[id]
 		mode := channel.AutoGroup
 		if managed && globalMode != model.AutoGroupTypeNone {

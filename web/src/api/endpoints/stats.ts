@@ -150,6 +150,16 @@ export function useStatsTotal() {
     });
 }
 
+export function useStatsCache(period: string) {
+    return useQuery({
+        queryKey: ['stats', 'cache', period],
+        queryFn: () => apiClient.get<{ input_tokens: number; cache_read_tokens: number }>(
+            `/api/v1/stats/cache?period=${encodeURIComponent(period)}`,
+        ),
+        staleTime: 60000,
+        refetchInterval: 60000,
+    });
+}
 
 
 /**

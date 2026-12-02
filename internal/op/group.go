@@ -66,7 +66,26 @@ func GroupGetEnabledMap(name string, ctx context.Context) (model.Group, error) {
 			continue
 		}
 		channel, ok := channelCache.Get(item.ChannelID)
-		if !ok || !channel.Enabled {
+		if !ok {
+			continue
+		}
+		if projection := channel.SiteProjection; projection != nil {
+			entry, ok := channelCache.Get(projection.EntryID)
+			if !ok || entry.SiteProjection == nil {
+				continue
+			}
+			candidates := entry.SiteProjection.Models[item.ModelName]
+			item.SiteCandidates = make([]model.SiteModelCandidate, 0, len(candidates))
+			for _, candidate := range candidates {
+				source, ok := channelCache.Get(candidate.ChannelID)
+				if ok && source.Enabled {
+					item.SiteCandidates = append(item.SiteCandidates, candidate)
+				}
+			}
+			if len(item.SiteCandidates) == 0 {
+				continue
+			}
+		} else if !channel.Enabled {
 			continue
 		}
 		enabledItems = append(enabledItems, item)

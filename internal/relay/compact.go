@@ -137,7 +137,7 @@ func HandleResponsesCompact(c *gin.Context) {
 		}
 		var usedKey dbmodel.ChannelKey
 		for {
-			usedKey = channel.GetChannelKey(selectOpts)
+			usedKey = iter.SelectChannelKey(channel, selectOpts)
 			if usedKey.ChannelKey == "" {
 				break
 			}
@@ -175,7 +175,7 @@ func HandleResponsesCompact(c *gin.Context) {
 				success = true
 				break
 			}
-			if !isRetryableStatus(statusCode) {
+			if iter.HasSiteBackup() || !isRetryableStatus(statusCode) {
 				break
 			}
 		}
@@ -194,7 +194,7 @@ func HandleResponsesCompact(c *gin.Context) {
 		}
 
 		op.StatsChannelUpdate(channel.ID, dbmodel.StatsMetrics{RequestFailed: 1})
-		failureKind := circuitFailureKind(group.RetryEnabled, statusCode)
+		failureKind := circuitFailureKind(group.RetryEnabled && !iter.HasSiteBackup(), statusCode)
 		balancer.RecordFailure(channel.ID, usedKey.ID, requestModel, failureKind)
 		outlierwindow.Report(channel.ID, false, statusCode, time.Now())
 		lastErr = attemptErr
@@ -231,7 +231,7 @@ func supportsResponsesCompact(channelType outbound.OutboundType) bool {
 }
 
 func forwardResponsesCompact(c *gin.Context, metrics *RelayMetrics, iter *balancer.Iterator, channel *dbmodel.Channel, usedKey dbmodel.ChannelKey, requestBody []byte, groupOverride *string) (int, time.Duration, error) {
-	span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
+	span := iter.StartAttempt(channel.ID, usedKey, channel.Name)
 	request, err := buildResponsesCompactRequest(c.Request.Context(), channel, usedKey.ChannelKey, requestBody)
 	if err != nil {
 		span.End(dbmodel.AttemptFailed, 0, err.Error())

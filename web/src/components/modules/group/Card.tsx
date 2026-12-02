@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Trash2, X, Pencil, Pin, PinOff } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { type Group, useDeleteGroup, useUpdateGroup, useToggleGroupPin } from '@/api/endpoints/group';
@@ -77,17 +78,18 @@ function EditDialogContent({ group, displayMembers, isSubmitting, onSubmit }: Ed
 export function GroupCard({ group }: { group: Group }) {
     const t = useTranslations('group');
     const isMobile = useIsMobile();
+    const queryClient = useQueryClient();
     const updateGroup = useUpdateGroup();
     const deleteGroup = useDeleteGroup();
     const togglePin = useToggleGroupPin();
     const { data: modelChannels = [] } = useModelChannelList();
 
     const [confirmDelete, setConfirmDelete] = useState(false);
-    const [isDragging, setIsDragging] = useState(false);
-    const [members, setMembers] = useState<SelectedMember[]>([]);
+    const [pendingOrder, setPendingOrder] = useState<SelectedMember[] | null>(null);
     const [weightOverrides, setWeightOverrides] = useState<Record<string, number>>({});
     const weightTimerRef = useRef<NodeJS.Timeout | null>(null);
-    const membersRef = useRef<SelectedMember[]>([]);
+    const queuedOrderRef = useRef<SelectedMember[] | null>(null);
+    const reorderRequestRef = useRef<Promise<void> | null>(null);
 
     const modelChannelByKey = useMemo(() => {
         const map = new Map<string, typeof modelChannels[number]>();
@@ -117,22 +119,13 @@ export function GroupCard({ group }: { group: Group }) {
         [group.items, modelChannelByKey]
     );
 
-    const effectiveDisplayMembers = useMemo(
-        () => displayMembers.map((member) => {
+    const renderedMembers = useMemo(
+        () => (pendingOrder ?? displayMembers).map((member) => {
             const nextWeight = weightOverrides[member.id];
             return nextWeight === undefined ? member : { ...member, weight: nextWeight };
         }),
-        [displayMembers, weightOverrides]
+        [displayMembers, pendingOrder, weightOverrides]
     );
-
-    const renderedMembers = useMemo(
-        () => isDragging || updateGroup.isPending ? members : effectiveDisplayMembers,
-        [effectiveDisplayMembers, isDragging, updateGroup.isPending, members]
-    );
-
-    useEffect(() => {
-        membersRef.current = renderedMembers;
-    }, [renderedMembers]);
 
     useEffect(() => {
         return () => { if (weightTimerRef.current) clearTimeout(weightTimerRef.current); };
@@ -149,13 +142,10 @@ export function GroupCard({ group }: { group: Group }) {
         return 'mode' in v && typeof (v as { mode?: unknown }).mode === 'number';
     })();
 
-    const priorityByItemId = useMemo(() => {
-        const map = new Map<number, number>();
-        (group.items || []).forEach((item) => {
-            if (item.id !== undefined) map.set(item.id, item.priority);
-        });
-        return map;
-    }, [group.items]);
+    const getCurrentGroup = useCallback(
+        () => queryClient.getQueryData<Group[]>(['groups', 'list'])?.find((g) => g.id === group.id),
+        [group.id, queryClient],
+    );
 
     const clearWeightOverride = useCallback((id: string) => {
         setWeightOverrides((prev) => {
@@ -166,46 +156,57 @@ export function GroupCard({ group }: { group: Group }) {
         });
     }, []);
 
-    const handleDragStart = useCallback(() => {
-        setMembers([...effectiveDisplayMembers]);
-        setIsDragging(true);
-    }, [effectiveDisplayMembers]);
+    const handleReorder = useCallback((nextMembers: SelectedMember[]) => {
+        const groupId = group.id;
+        if (!groupId || (updateGroup.isPending && !reorderRequestRef.current)) return;
+        queuedOrderRef.current = nextMembers;
+        setPendingOrder(nextMembers);
+        if (reorderRequestRef.current) return;
 
-    const handleDragFinish = useCallback(() => {
-        setIsDragging(false);
-    }, []);
-
-    const handleDropReorder = useCallback((nextMembers: SelectedMember[]) => {
-        const itemsToUpdate = nextMembers
-            .map((m, i) => ({ member: m, newPriority: i + 1 }))
-            .filter(({ member, newPriority }) => {
-                if (!member.item_id) return false;
-                const origPriority = priorityByItemId.get(member.item_id);
-                return origPriority !== undefined && origPriority !== newPriority;
-            })
-            .map(({ member, newPriority }) => ({ id: member.item_id!, priority: newPriority, weight: member.weight ?? 1 }));
-        if (itemsToUpdate.length > 0) updateGroup.mutate({ id: group.id!, items_to_update: itemsToUpdate }, { onSuccess, onError });
-    }, [group.id, priorityByItemId, updateGroup, onSuccess, onError]);
+        const saveOrder = async () => {
+            // Save one order at a time and keep the most recent order from subsequent drops.
+            while (queuedOrderRef.current) {
+                const order = queuedOrderRef.current;
+                queuedOrderRef.current = null;
+                const priorities = new Map(getCurrentGroup()?.items?.map((item) => [item.id, item.priority]));
+                const itemsToUpdate = order.flatMap((member, index) => {
+                    const id = member.item_id;
+                    const priority = index + 1;
+                    const previous = priorities.get(id);
+                    return id && previous !== undefined && previous !== priority
+                        ? [{ id, priority, weight: member.weight ?? 1 }]
+                        : [];
+                });
+                if (itemsToUpdate.length > 0) {
+                    await updateGroup.mutateAsync({ id: groupId, items_to_update: itemsToUpdate });
+                }
+            }
+        };
+        reorderRequestRef.current = saveOrder().then(onSuccess, onError).then(() => {
+            queuedOrderRef.current = null;
+            reorderRequestRef.current = null;
+            setPendingOrder(null);
+        });
+    }, [getCurrentGroup, group.id, updateGroup, onSuccess, onError]);
 
     const handleRemoveMember = useCallback((id: string) => {
-        const member = membersRef.current.find((m) => m.id === id);
+        const member = renderedMembers.find((m) => m.id === id);
         clearWeightOverride(id);
         if (member?.item_id !== undefined) updateGroup.mutate({ id: group.id!, items_to_delete: [member.item_id] }, { onSuccess, onError });
-    }, [clearWeightOverride, group.id, updateGroup, onSuccess, onError]);
+    }, [clearWeightOverride, group.id, renderedMembers, updateGroup, onSuccess, onError]);
 
     const handleWeightChange = useCallback((id: string, weight: number) => {
+        const itemId = renderedMembers.find((member) => member.id === id)?.item_id;
+        if (!group.id || !itemId) return;
         setWeightOverrides((prev) => ({ ...prev, [id]: weight }));
-        if (isDragging) {
-            setMembers((prev) => prev.map((m) => m.id === id ? { ...m, weight } : m));
-        }
         if (weightTimerRef.current) clearTimeout(weightTimerRef.current);
-        weightTimerRef.current = setTimeout(() => {
-            const member = membersRef.current.find((m) => m.id === id);
-            if (!member?.item_id) return;
-            const priority = priorityByItemId.get(member.item_id);
-            if (!priority) return;
+        weightTimerRef.current = setTimeout(async () => {
+            // A weight update also writes priority, so use the order after the reorder settles.
+            await reorderRequestRef.current;
+            const item = getCurrentGroup()?.items?.find((item) => item.id === itemId);
+            if (!item) return;
             updateGroup.mutate(
-                { id: group.id!, items_to_update: [{ id: member.item_id, priority, weight }] },
+                { id: group.id!, items_to_update: [{ id: itemId, priority: item.priority, weight }] },
                 {
                     onSuccess: () => {
                         clearWeightOverride(id);
@@ -215,7 +216,7 @@ export function GroupCard({ group }: { group: Group }) {
                 }
             );
         }, 500);
-    }, [clearWeightOverride, group.id, isDragging, priorityByItemId, updateGroup, onSuccess, onError]);
+    }, [clearWeightOverride, getCurrentGroup, group.id, renderedMembers, updateGroup, onSuccess, onError]);
 
     const handleSubmitEdit = useCallback((values: GroupEditorValues, onDone?: () => void) => {
         if (!group.id) return;
@@ -371,17 +372,13 @@ export function GroupCard({ group }: { group: Group }) {
             <section className="rounded-xl border border-border/50 bg-muted/30 overflow-hidden relative h-101">
                 <MemberList
                     members={renderedMembers}
-                    onReorder={setMembers}
+                    onReorder={handleReorder}
                     onRemove={handleRemoveMember}
                     onWeightChange={handleWeightChange}
-                    onDragStart={handleDragStart}
-                    onDrop={handleDropReorder}
-                    onDragFinish={handleDragFinish}
                     autoScrollOnAdd={false}
                     showWeight={group.mode === GroupMode.Weighted}
-                    layoutScope={`card-${group.id ?? 'unknown'}`}
-                    enableDnd={!isMobile}
-                    showMoveControls={isMobile}
+                    reorderDisabled={updateGroup.isPending && !pendingOrder}
+                    chainTouchScroll
                 />
             </section>
 

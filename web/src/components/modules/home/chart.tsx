@@ -1,6 +1,6 @@
 'use client';
 
-import { useStatsDaily, useStatsHourly, useStatsTotal } from '@/api/endpoints/stats';
+import { useStatsCache, useStatsDaily, useStatsHourly, useStatsTotal } from '@/api/endpoints/stats';
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
 import { useMemo } from 'react';
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
@@ -42,6 +42,10 @@ export function StatsChart() {
 
     const period = useHomeViewStore((state) => state.chartPeriod);
     const setChartPeriod = useHomeViewStore((state) => state.setChartPeriod);
+    const { data: cacheUsage } = useStatsCache(period);
+    const cacheHitRate = cacheUsage && cacheUsage.input_tokens > 0
+        ? { value: (cacheUsage.cache_read_tokens * 100 / cacheUsage.input_tokens).toFixed(2), unit: '%' }
+        : undefined;
 
     const sortedDaily = useMemo(() => {
         if (!statsDaily) return [];
@@ -202,12 +206,19 @@ export function StatsChart() {
             </header>
 
             {/* Metrics row */}
-            <div className="mx-5 flex items-baseline gap-6 border-t border-border/60 py-3 text-sm tabular-nums">
+            <div className="mx-5 flex flex-wrap items-baseline gap-x-5 gap-y-2 border-t border-border/60 py-3 text-sm tabular-nums">
                 <StatItem label={t('metrics.requests')} value={metrics.requests} />
-                <span className="h-4 w-px bg-border/60" />
+                <span className="hidden h-4 w-px bg-border/60 sm:block" />
                 <StatItem label={t('metrics.tokens')} value={metrics.tokens} />
-                <span className="h-4 w-px bg-border/60" />
+                <span className="hidden h-4 w-px bg-border/60 sm:block" />
                 <StatItem label={t('metrics.waitTime')} value={metrics.waitTime} />
+                <span className="hidden h-4 w-px bg-border/60 sm:block" />
+                <StatItem
+                    label={t('metrics.cacheHits')}
+                    value={cacheHitRate ? formatCount(cacheUsage?.cache_read_tokens).formatted : undefined}
+                    title={t('metrics.cacheScope')}
+                />
+                <StatItem label={t('metrics.cacheHitRate')} value={cacheHitRate} title={t('metrics.cacheScope')} />
             </div>
 
             {/* Area chart — only total_cost */}
@@ -242,9 +253,9 @@ export function StatsChart() {
     );
 }
 
-function StatItem({ label, value }: { label: string; value: Formatted | undefined }) {
+function StatItem({ label, value, title }: { label: string; value: Formatted | undefined; title?: string }) {
     return (
-        <div className="flex items-baseline gap-1.5">
+        <div className="flex items-baseline gap-1.5" title={title}>
             <span className="text-xs text-muted-foreground">{label}</span>
             <span className="font-medium">
                 {value ? (

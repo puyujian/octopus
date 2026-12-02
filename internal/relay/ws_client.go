@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -48,7 +49,9 @@ func HandleWSResponse(c *gin.Context) {
 
 	conn.SetReadLimit(wsClientReadLimit)
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), wsClientMaxAge)
+	clientCtx, disconnected := context.WithCancel(c.Request.Context())
+	defer disconnected()
+	ctx, cancel := context.WithTimeout(clientCtx, wsClientMaxAge)
 	defer cancel()
 
 	apiKeyID := c.GetInt("api_key_id")
@@ -56,33 +59,42 @@ func HandleWSResponse(c *gin.Context) {
 
 	log.Debugf("ws client connected (apikey=%d)", apiKeyID)
 
-	downstreamSessionID := fmt.Sprintf("ws_%d", time.Now().UnixNano())
+	downstreamSessionID := nextWSConnID()
+	defer wsUpstreamPool.closeSession(downstreamSessionID)
+	headers := c.Request.Header.Clone()
 	var conversationState *wsConversationState
 
-	// Message loop
+	// Keep reading control frames and detect disconnects during an upstream turn.
+	messages := make(chan []byte, 1)
+	go func() {
+		defer disconnected()
+		for {
+			msgType, data, err := conn.Read(clientCtx)
+			if err != nil {
+				log.Debugf("ws client disconnected (apikey=%d): %v", apiKeyID, err)
+				return
+			}
+			if msgType == websocket.MessageText {
+				select {
+				case messages <- data:
+				case <-clientCtx.Done():
+					return
+				}
+			}
+		}
+	}()
+
 	for {
+		var data []byte
 		select {
 		case <-ctx.Done():
-			writeWSError(ctx, conn, 400, "websocket_connection_limit_reached",
-				"Responses websocket connection limit reached (60 minutes). Create a new websocket connection to continue.")
-			conn.Close(websocket.StatusNormalClosure, "connection limit reached")
-			return
-		default:
-		}
-
-		msgType, data, err := conn.Read(ctx)
-		if err != nil {
-			closeStatus := websocket.CloseStatus(err)
-			if closeStatus == websocket.StatusNormalClosure || closeStatus == websocket.StatusGoingAway {
-				log.Debugf("ws client disconnected normally (apikey=%d)", apiKeyID)
-			} else {
-				log.Warnf("ws client read error (apikey=%d): %v", apiKeyID, err)
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) && clientCtx.Err() == nil {
+				writeWSError(clientCtx, conn, 400, "websocket_connection_limit_reached",
+					"Responses websocket connection limit reached (60 minutes). Create a new websocket connection to continue.")
+				conn.Close(websocket.StatusNormalClosure, "connection limit reached")
 			}
 			return
-		}
-
-		if msgType != websocket.MessageText {
-			continue
+		case data = <-messages:
 		}
 
 		var msg struct {
@@ -93,13 +105,16 @@ func HandleWSResponse(c *gin.Context) {
 			continue
 		}
 
+		if msg.Type == "response.interrupt" {
+			continue
+		}
 		if msg.Type != "response.create" {
 			writeWSError(ctx, conn, 400, "invalid_request",
 				fmt.Sprintf("Unknown message type: %s", msg.Type))
 			continue
 		}
 
-		conversationState = processWSResponseCreate(ctx, conn, data, apiKeyID, supportedModels, downstreamSessionID, conversationState)
+		conversationState = processWSResponseCreate(ctx, conn, data, apiKeyID, supportedModels, downstreamSessionID, headers, conversationState)
 	}
 }
 
@@ -110,6 +125,7 @@ func processWSResponseCreate(
 	apiKeyID int,
 	supportedModels string,
 	downstreamSessionID string,
+	headers http.Header,
 	conversationState *wsConversationState,
 ) *wsConversationState {
 	var reqBody map[string]json.RawMessage
@@ -152,24 +168,8 @@ func processWSResponseCreate(
 		}
 	}
 
-	// Check for generate: false (warmup). Codex-style clients use this as a
-	// prewarm probe and do not expect a synthetic completed response turn.
-	// Acknowledging it locally caused some clients to wait forever for a normal
-	// response lifecycle. Prime the upstream pool best-effort, then stay silent.
-	if genRaw, ok := reqBody["generate"]; ok {
-		var generate bool
-		if json.Unmarshal(genRaw, &generate) == nil && !generate {
-			if err := bestEffortWarmupUpstreamWS(ctx, apiKeyID, supportedModels, reqBody); err != nil {
-				log.Warnf("ws warmup failed (apikey=%d): %v", apiKeyID, err)
-			} else {
-				log.Debugf("ws warmup ready (apikey=%d)", apiKeyID)
-			}
-			return conversationState
-		}
-		delete(reqBody, "generate")
-	}
-
-	injectWSPreviousResponseID(reqBody, conversationState)
+	prewarm := string(reqBody["generate"]) == "false"
+	delete(reqBody, "generate")
 
 	// Force stream mode
 	reqBody["stream"] = json.RawMessage("true")
@@ -187,6 +187,7 @@ func processWSResponseCreate(
 		writeWSError(ctx, conn, 400, "invalid_request", err.Error())
 		return conversationState
 	}
+	internalRequest.RawHeaders = headers.Clone()
 	originalRequest := cloneInternalRequest(internalRequest)
 	continuationRequested := allowStoredRestore || requestContainsToolOutputs(originalRequest)
 	if !continuationRequested {
@@ -223,6 +224,9 @@ func processWSResponseCreate(
 	}
 
 	requestModel = executionRequest.Model
+	if prewarm {
+		return acknowledgeWSPrewarm(ctx, conn, originalRequest, downstreamSessionID, conversationState)
+	}
 	req, group, err := newWSRelayRequest(ctx, conn, inAdapter, apiKeyID, requestModel, cloneInternalRequest(executionRequest), originalRequest, preferredSticky, bodyBytes)
 	if err != nil {
 		status := 404
@@ -233,6 +237,10 @@ func processWSResponseCreate(
 		}
 		writeWSError(ctx, conn, status, code, err.Error())
 		return conversationState
+	}
+	req.wsSessionID, req.wsClientHeaders, req.wsReplayState = downstreamSessionID, headers, conversationState
+	if executionRequest.IsOpenAIExactReplayRequest() {
+		req.metrics.SetWSMode(dbmodel.RelayLogWSModeReplay)
 	}
 
 	autoRestart := conversationState != nil && continuationRequested && conversationState.CanAutoRestart(originalRequest)
@@ -257,8 +265,10 @@ func processWSResponseCreate(
 			apiKeyID, requestModel, failedPreviousResponseID, result.ResetConversation)
 		balancer.DeleteSticky(apiKeyID, requestModel)
 		replayedRequest := conversationState.BuildReplayRequest(originalRequest)
-		replayReq, replayGroup, replayErr := newWSRelayRequest(ctx, conn, inAdapter, apiKeyID, requestModel, replayedRequest, originalRequest, preferredSticky, bodyBytes)
+		replayAdapter := inbound.Get(inbound.InboundTypeOpenAIResponse)
+		replayReq, replayGroup, replayErr := newWSRelayRequest(ctx, conn, replayAdapter, apiKeyID, requestModel, replayedRequest, originalRequest, preferredSticky, bodyBytes)
 		if replayErr == nil {
+			replayReq.wsSessionID, replayReq.wsClientHeaders, replayReq.wsReplayState = downstreamSessionID, headers, conversationState
 			replayReq.metrics.SetWSMode(dbmodel.RelayLogWSModeReplay)
 			replayReq.metrics.SetWSRecovery(dbmodel.RelayLogWSRecoveryReplay)
 			req = replayReq
@@ -285,6 +295,7 @@ func processWSResponseCreate(
 		}
 		conversationState.ApplySuccessfulTurn(originalRequest, req.metrics.InternalResponse)
 		storeWSConversationState(apiKeyID, requestModel, conversationState, wsConversationStateTTL(group.SessionKeepTime))
+		storeResponsesReplayState(apiKeyID, group.ID, requestModel, conversationState, wsConversationStateTTL(group.SessionKeepTime))
 		log.Debugf("ws relay success state stored (apikey=%d, request_model=%s, ws_mode=%v, ws_recovery=%v, last_response_id=%s, channel=%d, key=%d)",
 			apiKeyID, requestModel, req.metrics.WSMode, req.metrics.WSRecovery,
 			strings.TrimSpace(conversationState.LastResponseID), conversationState.ChannelID, conversationState.ChannelKeyID)
@@ -292,91 +303,48 @@ func processWSResponseCreate(
 	}
 	if result.ResetConversation {
 		log.Debugf("ws relay clearing conversation state (apikey=%d, request_model=%s, err=%v)", apiKeyID, requestModel, result.Err)
-		deleteWSConversationState(apiKeyID, requestModel, downstreamSessionID)
-		return nil
+		if conversationState != nil && conversationState.MatchesPreviousResponseID(failedPreviousResponseID) {
+			deleteWSConversationState(apiKeyID, requestModel, downstreamSessionID)
+			return nil
+		}
+		return conversationState
 	}
 
 	return conversationState
 }
 
-func bestEffortWarmupUpstreamWS(
-	ctx context.Context,
-	apiKeyID int,
-	supportedModels string,
-	reqBody map[string]json.RawMessage,
-) error {
-	requestModel := strings.TrimSpace(extractWSRequestModel(reqBody))
-	if requestModel == "" {
-		return fmt.Errorf("warmup request missing model")
+func acknowledgeWSPrewarm(ctx context.Context, conn *websocket.Conn, req *transformerModel.InternalLLMRequest, sessionID string, state *wsConversationState) *wsConversationState {
+	if _, err := op.GroupGetEnabledMap(req.Model, ctx); err != nil {
+		writeWSError(ctx, conn, http.StatusNotFound, "model_not_found", "model not found")
+		return state
+	}
+	if conversation := req.GetOpenAIResponsesOptions().Conversation; len(conversation) > 0 && string(conversation) != "null" {
+		writeWSError(ctx, conn, http.StatusBadRequest, "invalid_request", "generate:false is not supported with conversation")
+		return state
+	}
+	if req.OpenAIPreviousResponseID() != "" && !state.ShouldUseLocalReplay(req) {
+		writeWSError(ctx, conn, http.StatusConflict, "previous_response_not_found", "Previous response not found")
+		return state
 	}
 
-	if supportedModels != "" {
-		supportedModelsArray := strings.Split(supportedModels, ",")
-		found := false
-		for _, modelName := range supportedModelsArray {
-			if modelName == requestModel {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return fmt.Errorf("model not supported")
-		}
+	id := "resp_" + nextWSConnID()
+	response := map[string]any{
+		"id": id, "object": "response", "created_at": time.Now().Unix(),
+		"model": req.Model, "status": "in_progress", "output": []any{},
 	}
-
-	group, err := op.GroupGetEnabledMap(requestModel, ctx)
-	if err != nil {
-		return fmt.Errorf("model not found")
+	if err := writeWSEvent(ctx, conn, map[string]any{"type": "response.created", "sequence_number": 0, "response": response}); err != nil {
+		return state
 	}
-
-	iter := balancer.NewIterator(group, apiKeyID, requestModel)
-	if iter.Len() == 0 {
-		return fmt.Errorf("no available channel")
+	response["status"] = "completed"
+	response["usage"] = map[string]int{"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+	if err := writeWSEvent(ctx, conn, map[string]any{"type": "response.completed", "sequence_number": 1, "response": response}); err != nil {
+		return state
 	}
-
-	var lastErr error
-	for iter.Next() {
-		item := iter.Item()
-
-		channel, err := op.ChannelGet(item.ChannelID, ctx)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if !channel.Enabled || channel.Type != outbound.OutboundTypeOpenAIResponse {
-			continue
-		}
-
-		selectOpts := dbmodel.ChannelKeySelectOptions{
-			ExcludeKeyIDs:  make(map[int]struct{}),
-			PreferredKeyID: iter.StickyKeyID(),
-		}
-
-		for {
-			usedKey := channel.GetChannelKey(selectOpts)
-			if usedKey.ChannelKey == "" {
-				break
-			}
-			if iter.SkipCircuitBreak(channel.ID, usedKey.ID, channel.Name) {
-				selectOpts.ExcludeKeyIDs[usedKey.ID] = struct{}{}
-				continue
-			}
-
-			if err := warmupUpstreamWSConnection(ctx, channel, usedKey); err != nil {
-				lastErr = err
-				selectOpts.ExcludeKeyIDs[usedKey.ID] = struct{}{}
-				continue
-			}
-
-			balancer.SetSticky(apiKeyID, requestModel, channel.ID, usedKey.ID)
-			return nil
-		}
+	if state == nil {
+		state = &wsConversationState{DownstreamSessionID: sessionID}
 	}
-
-	if lastErr != nil {
-		return lastErr
-	}
-	return fmt.Errorf("no ws-capable channel available for warmup")
+	state.ApplySuccessfulTurn(req, &transformerModel.InternalLLMResponse{ID: id})
+	return state
 }
 
 func extractWSRequestModel(reqBody map[string]json.RawMessage) string {
@@ -392,19 +360,6 @@ func extractWSRequestModel(reqBody map[string]json.RawMessage) string {
 		return ""
 	}
 	return requestModel
-}
-
-func warmupUpstreamWSConnection(ctx context.Context, channel *dbmodel.Channel, usedKey dbmodel.ChannelKey) error {
-	warmupCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-
-	pc := TryUpstreamWS(warmupCtx, channel, channel.GetBaseUrl(), usedKey.ChannelKey, usedKey.ID, nil)
-	if pc == nil {
-		return fmt.Errorf("upstream ws unavailable")
-	}
-
-	wsUpstreamPool.Put(pc)
-	return nil
 }
 
 func newWSRelayRequest(
@@ -440,28 +395,13 @@ func newWSRelayRequest(
 		groupSessionTTL:    group.SessionKeepTime,
 		groupParamOverride: group.ParamOverride,
 		iter:               iter,
+		rawBody:            rawBody,
 		streamWriter:       NewWSStreamWriter(ctx, conn),
 	}, &group, nil
 }
 
 func runWSRelay(ctx context.Context, req *relayRequest, group *dbmodel.Group) wsRelayResult {
 	replayExact := req != nil && req.internalRequest != nil && req.internalRequest.IsOpenAIExactReplayRequest()
-	relayCtx := ctx
-	if replayExact {
-		budget := 15 * time.Second
-		if deadline, ok := ctx.Deadline(); ok {
-			if remaining := time.Until(deadline); remaining > 0 && remaining < budget {
-				budget = remaining
-			}
-		}
-		var cancel context.CancelFunc
-		relayCtx, cancel = context.WithTimeoutCause(ctx, budget, errLocalRelayBudgetExceeded)
-		defer cancel()
-		if req != nil {
-			req.ctx = relayCtx
-		}
-	}
-
 	maxSameChannelRetries := 1
 	if group.RetryEnabled {
 		maxSameChannelRetries = group.MaxRetries
@@ -482,16 +422,8 @@ func runWSRelay(ctx context.Context, req *relayRequest, group *dbmodel.Group) ws
 			break
 		}
 		select {
-		case <-relayCtx.Done():
-			if isLocalRelayBudgetExceeded(relayCtx, contextError(relayCtx)) {
-				publicErr := wsPublicError{
-					Status:  http.StatusGatewayTimeout,
-					Code:    "replay_recovery_timeout",
-					Message: "exact replay 恢复超过本地 15 秒预算，请重试",
-				}
-				return wsRelayResult{Err: contextError(relayCtx), PublicError: &publicErr}
-			}
-			return wsRelayResult{Canceled: true, Err: relayCtx.Err()}
+		case <-ctx.Done():
+			return wsRelayResult{Canceled: true, Err: ctx.Err()}
 		default:
 		}
 
@@ -533,7 +465,7 @@ func runWSRelay(ctx context.Context, req *relayRequest, group *dbmodel.Group) ws
 
 		var usedKey dbmodel.ChannelKey
 		for {
-			usedKey = channel.GetChannelKey(selectOpts)
+			usedKey = req.iter.SelectChannelKey(channel, selectOpts)
 			if usedKey.ChannelKey == "" {
 				break
 			}
@@ -559,16 +491,8 @@ func runWSRelay(ctx context.Context, req *relayRequest, group *dbmodel.Group) ws
 			if retryNum > 0 {
 				delay := computeBackoff(retryNum, result.RetryAfter)
 				select {
-				case <-relayCtx.Done():
-					if isLocalRelayBudgetExceeded(relayCtx, contextError(relayCtx)) {
-						publicErr := wsPublicError{
-							Status:  http.StatusGatewayTimeout,
-							Code:    "replay_recovery_timeout",
-							Message: "exact replay 恢复超过本地 15 秒预算，请重试",
-						}
-						return wsRelayResult{Err: contextError(relayCtx), PublicError: &publicErr}
-					}
-					return wsRelayResult{Canceled: true, Err: relayCtx.Err()}
+				case <-ctx.Done():
+					return wsRelayResult{Canceled: true, Err: ctx.Err()}
 				case <-time.After(delay):
 				}
 			}
@@ -605,7 +529,7 @@ func runWSRelay(ctx context.Context, req *relayRequest, group *dbmodel.Group) ws
 							log.Infof("auto ws route fallback channel=%d model=%s from=%d to=%d status=%d", configuredChannel.ID, item.ModelName, channel.Type, fallbackType, result.StatusCode)
 							result = fallbackAttempt.attempt()
 							if result.Success {
-								if err := op.ChannelModelRouteLearn(configuredChannel.ID, item.ModelName, fallbackType, relayCtx); err != nil {
+								if err := op.ChannelModelRouteLearn(configuredChannel.ID, item.ModelName, fallbackType, ctx); err != nil {
 									log.Warnf("failed to persist auto ws route channel=%d model=%s: %v", configuredChannel.ID, item.ModelName, err)
 								}
 								channel = &fallbackChannel
@@ -615,13 +539,13 @@ func runWSRelay(ctx context.Context, req *relayRequest, group *dbmodel.Group) ws
 					}
 				}
 			}
-			if result.Success || result.Written || result.Canceled || result.ResetConversation || !isRetryableStatus(result.StatusCode) {
+			if result.Success || result.Written || result.Canceled || result.ResetConversation || result.FirstTokenTimeout || req.iter.HasSiteBackup() || !isRetryableStatus(result.StatusCode) {
 				break
 			}
 		}
 
 		if !result.Success && !result.Written && !result.Canceled && !result.ResetConversation {
-			failureKind := circuitFailureKind(group.RetryEnabled, result.StatusCode)
+			failureKind := circuitFailureKind(group.RetryEnabled && !req.iter.HasSiteBackup(), result.StatusCode)
 			if replayExact && result.StatusCode == http.StatusServiceUnavailable && isNoAvailableAccountError(relayErrorMessage(result.Err)) {
 				failureKind = balancer.FailureHard
 			}
@@ -661,23 +585,29 @@ func finalizeWSRelay(ctx context.Context, conn *websocket.Conn, req *relayReques
 	}
 
 	req.metrics.SaveWithChannelStats(ctx, false, result.Err, req.iter.Attempts(), false)
-	if result.Canceled || result.Written {
+	if result.Canceled {
+		return result
+	}
+	if writer, ok := req.streamWriter.(*WSStreamWriter); ok && writer.terminalWritten() {
 		return result
 	}
 	if result.PublicError != nil {
 		if result.PublicError.ResetConversation {
 			balancer.DeleteSticky(req.apiKeyID, req.requestModel)
+			if previous := currentPreviousResponseID(req.internalRequest); previous != "" {
+				writeWSError(ctx, conn, http.StatusConflict, "previous_response_not_found", "Previous response not found")
+				return result
+			}
 		}
 		writeWSError(ctx, conn, result.PublicError.Status, result.PublicError.Code, result.PublicError.Message)
 		return result
 	}
-	writeWSError(ctx, conn, 502, "all_channels_failed", "All channels failed")
+	if result.Written {
+		writeWSError(ctx, conn, http.StatusBadGateway, "upstream_stream_error", "Upstream stream disconnected before completion")
+	} else {
+		writeWSError(ctx, conn, http.StatusBadGateway, "all_channels_failed", "All channels failed")
+	}
 	return result
-}
-
-func injectWSPreviousResponseID(reqBody map[string]json.RawMessage, state *wsConversationState) {
-	// Local continuation now prefers exact replay over implicit previous_response_id injection.
-	// Explicit client-supplied previous_response_id is still preserved elsewhere.
 }
 
 func rewriteWSPreviousResponseID(reqBody map[string]json.RawMessage, state *wsConversationState) {
@@ -719,11 +649,20 @@ func wsRequestExplicitlyRequestsContinuation(reqBody map[string]json.RawMessage)
 }
 
 func writeWSError(ctx context.Context, conn *websocket.Conn, status int, code, message string) {
+	errorType := "invalid_request_error"
+	switch {
+	case status == http.StatusUnauthorized:
+		errorType = "authentication_error"
+	case status == http.StatusTooManyRequests:
+		errorType = "rate_limit_error"
+	case status >= http.StatusInternalServerError:
+		errorType = "server_error"
+	}
 	errEvent := map[string]interface{}{
 		"type":   "error",
 		"status": status,
 		"error": map[string]interface{}{
-			"type":    "invalid_request_error",
+			"type":    errorType,
 			"code":    code,
 			"message": message,
 		},

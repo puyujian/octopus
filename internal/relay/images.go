@@ -32,6 +32,36 @@ import (
 
 const imagesUpstreamErrorBodyLimit = 16 * 1024
 
+type imagesUpstreamError struct {
+	statusCode int
+	body       string
+}
+
+func (e *imagesUpstreamError) Error() string {
+	return fmt.Sprintf("upstream error: %d: %s", e.statusCode, e.body)
+}
+
+func (e *imagesUpstreamError) publicMessage() string {
+	var payload struct {
+		Detail string `json:"detail"`
+		Error  struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal([]byte(e.body), &payload) == nil {
+		if payload.Error.Message != "" {
+			return payload.Error.Message
+		}
+		if payload.Detail != "" {
+			return payload.Detail
+		}
+	}
+	if message := strings.TrimSpace(e.body); message != "" {
+		return message
+	}
+	return http.StatusText(e.statusCode)
+}
+
 // ImagesHandler 是 OpenAI Images API 的统一 relay 入口。
 // endpoint 形如：/images/generations、/images/edits、/images/variations（不含 /v1 前缀）。
 func ImagesHandler(endpoint string, c *gin.Context) {
@@ -161,7 +191,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 			continue
 		}
 
-		usedKey := channel.GetChannelKey()
+		usedKey := iter.SelectChannelKey(channel)
 		if usedKey.ChannelKey == "" {
 			iter.Skip(channel.ID, 0, channel.Name, "no available key")
 			continue
@@ -176,7 +206,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 			requestModel, group.Mode, channel.Name, item.ModelName,
 			iter.Index()+1, iter.Len(), iter.IsSticky(), stream)
 
-		span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
+		span := iter.StartAttempt(channel.ID, usedKey, channel.Name)
 
 		// 尝试一次转发
 		statusCode, written, usage, upstreamCT, fwdErr := imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, group.ParamOverride, metrics, item.ModelName, hb)
@@ -224,18 +254,23 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		})
 
 		// 熔断器：记录失败
-		balancer.RecordFailure(channel.ID, usedKey.ID, item.ModelName, circuitFailureKind(group.RetryEnabled, statusCode))
+		balancer.RecordFailure(channel.ID, usedKey.ID, item.ModelName, circuitFailureKind(group.RetryEnabled && !iter.HasSiteBackup(), statusCode))
 
 		if written {
 			metrics.SaveWithChannelStats(ctx, false, fwdErr, iter.Attempts(), false)
 			return
 		}
 
-		lastErr = fmt.Errorf("channel %s failed: %v", channel.Name, fwdErr)
+		lastErr = fmt.Errorf("channel %s failed: %w", channel.Name, fwdErr)
 	}
 
 	// 所有通道都失败
 	metrics.SaveWithChannelStats(ctx, false, lastErr, iter.Attempts(), false)
+	var upstreamErr *imagesUpstreamError
+	if errors.As(lastErr, &upstreamErr) {
+		hb.FlushOrError(c, upstreamErr.statusCode, upstreamErr.publicMessage())
+		return
+	}
 	hb.FlushOrError(c, http.StatusBadGateway, "all channels failed")
 }
 
@@ -634,7 +669,7 @@ func imagesAttempt(
 	if stream {
 		if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
 			b, _ := io.ReadAll(io.LimitReader(respUp.Body, imagesUpstreamErrorBodyLimit))
-			return respUp.StatusCode, false, nil, upstreamCT, fmt.Errorf("upstream error: %d: %s", respUp.StatusCode, string(b))
+			return respUp.StatusCode, false, nil, upstreamCT, &imagesUpstreamError{statusCode: respUp.StatusCode, body: string(b)}
 		}
 		u, w, err := proxySSE(ctx, c, respUp, firstTokenTimeOutSec, metrics, hb)
 		return respUp.StatusCode, w, u, upstreamCT, err
@@ -643,7 +678,7 @@ func imagesAttempt(
 	// 非流式：2xx 透传，否则读取限长错误体用于错误信息与重试判定
 	if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(respUp.Body, imagesUpstreamErrorBodyLimit))
-		return respUp.StatusCode, false, nil, upstreamCT, fmt.Errorf("upstream error: %d: %s", respUp.StatusCode, string(b))
+		return respUp.StatusCode, false, nil, upstreamCT, &imagesUpstreamError{statusCode: respUp.StatusCode, body: string(b)}
 	}
 
 	u, w, err := proxyNonStream(c, respUp)

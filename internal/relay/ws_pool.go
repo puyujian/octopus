@@ -14,6 +14,7 @@ import (
 
 	"github.com/bestruirui/octopus/internal/helper"
 	dbmodel "github.com/bestruirui/octopus/internal/model"
+	openaiOutbound "github.com/bestruirui/octopus/internal/transformer/outbound/openai"
 	"github.com/bestruirui/octopus/internal/utils/log"
 	"github.com/coder/websocket"
 )
@@ -581,19 +582,40 @@ func (p *wsPool) SendRaw(ctx context.Context, pc *pooledConn, payload []byte) er
 }
 
 func buildWSResponseCreateMessage(requestBody json.RawMessage) ([]byte, error) {
-	// Merge type field into the request body
-	var bodyMap map[string]json.RawMessage
-	if err := json.Unmarshal(requestBody, &bodyMap); err != nil {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(requestBody, &payload); err != nil {
 		return nil, fmt.Errorf("failed to parse request body: %w", err)
 	}
-	bodyMap["type"] = json.RawMessage(`"response.create"`)
+	return marshalWSResponseCreateMessage(payload)
+}
+
+func marshalWSResponseCreateMessage(payload map[string]json.RawMessage) ([]byte, error) {
+	// Some Responses WebSocket upstreams require input items for plain text.
+	if rawInput := payload["input"]; len(rawInput) > 0 && rawInput[0] == '"' {
+		var inputText string
+		if err := json.Unmarshal(rawInput, &inputText); err != nil {
+			return nil, fmt.Errorf("failed to decode ws input: %w", err)
+		}
+		content := []openaiOutbound.ResponsesItem{{Type: "input_text", Text: &inputText}}
+		items := []openaiOutbound.ResponsesItem{{
+			Type:    "message",
+			Role:    "user",
+			Content: &openaiOutbound.ResponsesInput{Items: content},
+		}}
+		input, err := json.Marshal(items)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal ws input: %w", err)
+		}
+		payload["input"] = input
+	}
 
 	// OpenAI Responses WS mode uses response.create with a Responses-shaped body.
 	// Keep/force stream=true for Codex/OpenAI fidelity; background is not used in WS mode.
-	bodyMap["stream"] = json.RawMessage(`true`)
-	delete(bodyMap, "background")
+	payload["type"] = json.RawMessage(`"response.create"`)
+	payload["stream"] = json.RawMessage(`true`)
+	delete(payload, "background")
 
-	merged, err := json.Marshal(bodyMap)
+	merged, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal ws message: %w", err)
 	}

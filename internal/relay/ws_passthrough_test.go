@@ -69,7 +69,7 @@ func TestForwardViaWSPassthroughNormalizesPayloadAndRecordsMetrics(t *testing.T)
 	defer clientConn.Close(websocket.StatusNormalClosure, "")
 	defer serverConn.Close(websocket.StatusNormalClosure, "")
 
-	rawBody := []byte(`{"type":"response.create","model":"client-model","input":"hello","stream":false,"background":true}`)
+	rawBody := []byte(`{"type":"response.create","model":"client-model","input":"hello \"Octopus\"\n你好","stream":false,"background":true}`)
 	internalReq := &transformerModel.InternalLLMRequest{Model: "gpt-4o", Stream: boolPtr(true), RawAPIFormat: transformerModel.APIFormatOpenAIResponse}
 	req := &relayRequest{
 		c:               nil,
@@ -103,6 +103,10 @@ func TestForwardViaWSPassthroughNormalizesPayloadAndRecordsMetrics(t *testing.T)
 	}
 	if got := string(payload["model"]); got != `"gpt-4o"` {
 		t.Fatalf("expected upstream model rewrite, got %s", got)
+	}
+	wantInput := `[{"type":"message","role":"user","content":[{"type":"input_text","text":"hello \"Octopus\"\n你好"}]}]`
+	if got := string(payload["input"]); got != wantInput {
+		t.Fatalf("expected text to be sent as a user input item, got %s", got)
 	}
 
 	var downstreamModels []string

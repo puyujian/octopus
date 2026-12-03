@@ -170,9 +170,6 @@ func (ra *relayAttempt) buildWSPassthroughRequestPayload() ([]byte, error) {
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, err
 	}
-	payload["type"] = json.RawMessage(`"response.create"`)
-	payload["stream"] = json.RawMessage(`true`)
-	delete(payload, "background")
 	if ra.internalRequest != nil && strings.TrimSpace(ra.internalRequest.Model) != "" {
 		modelBytes, err := json.Marshal(ra.internalRequest.Model)
 		if err != nil {
@@ -180,7 +177,7 @@ func (ra *relayAttempt) buildWSPassthroughRequestPayload() ([]byte, error) {
 		}
 		payload["model"] = modelBytes
 	}
-	return json.Marshal(payload)
+	return marshalWSResponseCreateMessage(payload)
 }
 
 func (ra *relayAttempt) handleWSPassthroughStream(ctx context.Context, pc *pooledConn) (*wsPassthroughStats, error) {

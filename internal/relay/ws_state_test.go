@@ -10,7 +10,7 @@ import (
 )
 
 func TestBuildWSResponseCreateMessageNormalizesWSFields(t *testing.T) {
-	message, err := buildWSResponseCreateMessage(json.RawMessage(`{"model":"gpt-4o","stream":true,"background":true}`))
+	message, err := buildWSResponseCreateMessage(json.RawMessage(`{"model":"gpt-4o","input":"hello","stream":true,"background":true}`))
 	if err != nil {
 		t.Fatalf("buildWSResponseCreateMessage failed: %v", err)
 	}
@@ -26,11 +26,33 @@ func TestBuildWSResponseCreateMessageNormalizesWSFields(t *testing.T) {
 	if got := string(payload["stream"]); got != `true` {
 		t.Fatalf("expected stream field to be forced true, got %s in %#v", got, payload)
 	}
+	wantInput := `[{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}]`
+	if got := string(payload["input"]); got != wantInput {
+		t.Fatalf("expected text to be sent as a user input item, got %s", got)
+	}
 	if _, exists := payload["background"]; exists {
 		t.Fatalf("expected background field to be removed, got %#v", payload)
 	}
 	if _, exists := payload["previous_response_id"]; exists {
 		t.Fatalf("expected no implicit previous_response_id injection, got %#v", payload)
+	}
+}
+
+func TestBuildWSResponseCreateMessagePreservesInputItems(t *testing.T) {
+	const items = `[{"type":"function_call_output","call_id":"call_1","output":"ok"}]`
+	message, err := buildWSResponseCreateMessage(json.RawMessage(`{"input":` + items + `,"previous_response_id":"resp_prev"}`))
+	if err != nil {
+		t.Fatalf("buildWSResponseCreateMessage failed: %v", err)
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(message, &payload); err != nil {
+		t.Fatalf("unmarshal merged message failed: %v", err)
+	}
+	if got := string(payload["input"]); got != items {
+		t.Fatalf("expected input items to be preserved, got %s", got)
+	}
+	if got := string(payload["previous_response_id"]); got != `"resp_prev"` {
+		t.Fatalf("expected previous_response_id to be preserved, got %s", got)
 	}
 }
 

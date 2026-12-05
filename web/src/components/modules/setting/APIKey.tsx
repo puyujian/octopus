@@ -280,7 +280,7 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
 
             <div className="grid gap-1 text-xs text-muted-foreground">
                 {t('apiKey.form.expireAt')}
-                <div className="flex items-center gap-2 relative">
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 relative">
                     <Popover
                         open={expireOpen && !neverExpire}
                         onOpenChange={setExpireOpen}
@@ -289,17 +289,17 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
                             <button
                                 type="button"
                                 disabled={isPending || neverExpire}
-                                className="h-9 flex-1 flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/20 px-3 text-sm text-foreground transition-colors hover:bg-muted/30 disabled:opacity-50"
+                                className="h-9 min-w-[120px] flex-1 flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/20 px-3 text-sm text-foreground transition-colors hover:bg-muted/30 disabled:opacity-50"
                             >
                                 <span className="truncate">{expireLabel}</span>
-                                <CalendarDays className="size-4 text-muted-foreground" />
+                                <CalendarDays className="size-4 shrink-0 text-muted-foreground" />
                             </button>
                         </PopoverTrigger>
                         <PopoverContent
                             align="start"
                             side="bottom"
                             sideOffset={8}
-                            className="w-fit rounded-2xl border border-border/60 shadow-xl overflow-hidden bg-card p-0"
+                            className="w-fit max-w-[calc(100vw-1rem)] rounded-2xl border border-border/60 shadow-xl overflow-hidden bg-card p-0"
                         >
                             <Calendar
                                 mode="single"
@@ -862,11 +862,12 @@ function APIKeyDialogPanel() {
     return (
         <APIKeyPanelBase
             idPrefix="apikey-dialog"
-            containerClassName="rounded-3xl border border-border bg-card p-6 space-y-5 relative w-screen max-w-full md:max-w-xl"
-            listClassName="space-y-2 h-[calc(100vh-10rem)] overflow-y-auto"
+            containerClassName="rounded-2xl sm:rounded-3xl border border-border bg-card p-4 sm:p-6 space-y-4 sm:space-y-5 relative w-[calc(100vw-1rem)] sm:w-screen max-w-full md:max-w-xl"
+            listClassName="space-y-2 h-[calc(100dvh-10rem)] overflow-y-auto overscroll-y-contain"
             renderHeaderExtra={() => (
                 <button
                     type="button"
+                    aria-label="Close"
                     onClick={() => setIsOpen(false)}
                     className="h-9 w-9 flex items-center justify-center rounded-lg bg-muted/60 text-muted-foreground transition-colors hover:bg-muted"
                     title="Close"
@@ -882,11 +883,14 @@ export function SettingAPIKey() {
     return (
         <APIKeyPanelBase
             idPrefix="apikey"
-            containerClassName="rounded-3xl border border-border bg-card p-6 space-y-5 relative"
-            listClassName="space-y-2 h-36 overflow-y-auto"
+            containerClassName="rounded-2xl sm:rounded-3xl border border-border bg-card p-4 sm:p-6 space-y-4 sm:space-y-5 relative"
+            listClassName="space-y-2 h-36 overflow-y-auto overscroll-y-contain"
             renderHeaderExtra={() => (
                 <MorphingDialog>
-                    <MorphingDialogTrigger className="h-9 w-9 flex items-center justify-center rounded-lg bg-muted/60 text-muted-foreground transition-colors hover:bg-muted">
+                    <MorphingDialogTrigger
+                        aria-label="Expand"
+                        className="h-9 w-9 flex items-center justify-center rounded-lg bg-muted/60 text-muted-foreground transition-colors hover:bg-muted"
+                    >
                         <Maximize2 className="size-4" />
                     </MorphingDialogTrigger>
                     <MorphingDialogContainer>

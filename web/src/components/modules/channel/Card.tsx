@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
     MorphingDialog,
     MorphingDialogTrigger,
@@ -13,7 +14,7 @@ import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/animate-ui
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/common/Toast';
 
-export function Card({ channel, stats, layout = 'grid' }: { channel: Channel; stats: StatsMetricsFormatted; layout?: 'grid' | 'list' }) {
+export const Card = memo(function Card({ channel, stats, layout = 'grid' }: { channel: Channel; stats: StatsMetricsFormatted; layout?: 'grid' | 'list' }) {
     const t = useTranslations('channel.card');
     const tForm = useTranslations('channel.form');
     const tSections = useTranslations('channel.detail.sections');
@@ -50,7 +51,7 @@ export function Card({ channel, stats, layout = 'grid' }: { channel: Channel; st
     return (
         <MorphingDialog>
             <MorphingDialogTrigger className="w-full">
-                <article className="group flex cursor-pointer flex-col gap-3 rounded-3xl border border-border bg-card p-3.5 text-card-foreground transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/20 hover:shadow-md active:translate-y-0 active:scale-[0.995] sm:gap-4 sm:p-4">
+                <article className="group flex cursor-pointer flex-col gap-3 rounded-3xl border border-border bg-card p-3.5 text-card-foreground transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:border-primary/20 hover:shadow-md active:translate-y-0 active:scale-[0.995] sm:gap-4 sm:p-4">
                     <header className="relative flex items-center justify-between gap-2">
                         <div className="min-w-0 flex-1">
                             <Tooltip side="top" sideOffset={10} align="center">
@@ -175,4 +176,4 @@ export function Card({ channel, stats, layout = 'grid' }: { channel: Channel; st
             </MorphingDialogContainer>
         </MorphingDialog>
     );
-}
+});

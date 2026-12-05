@@ -9,7 +9,7 @@
  */
 const APP_PATH = new URL(self.registration.scope).pathname;
 const CACHE_PREFIX = APP_PATH === '/' ? 'octopus' : `octopus-${encodeURIComponent(APP_PATH)}`;
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const CACHE_NAMES = {
     static: `${CACHE_PREFIX}-static-${CACHE_VERSION}`,
     app: `${CACHE_PREFIX}-app-${CACHE_VERSION}`,

@@ -52,9 +52,10 @@ function invalidateProxyPool(queryClient: ReturnType<typeof useQueryClient>) {
 export function useProxyConfigurationList() {
     return useQuery({
         queryKey: ['proxy-pool', 'list'],
-        queryFn: async () => apiClient.get<ProxyConfiguration[]>('/api/v1/proxy-pool/list'),
+        queryFn: async ({ signal }) => apiClient.get<ProxyConfiguration[]>('/api/v1/proxy-pool/list', undefined, { signal }),
         select: (data) => data ?? [],
-        refetchInterval: 30000,
+        staleTime: 5 * 60 * 1000,
+        refetchOnWindowFocus: true,
     });
 }
 

@@ -1,15 +1,29 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useCallback, useDeferredValue, useMemo } from 'react';
+import { AlertCircle, FolderTree } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { GroupCard } from './Card';
-import { useGroupList } from '@/api/endpoints/group';
+import { type Group as GroupType, useGroupList } from '@/api/endpoints/group';
 import { useSearchStore, useToolbarViewOptionsStore } from '@/components/modules/toolbar';
 import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
+import { Button } from '@/components/ui/button';
+import { useIsMobile } from '@/hooks/use-mobile';
+
+const GROUP_GRID_COLUMNS = { default: 1, md: 2, lg: 3 } as const;
+
+function getGroupItemKey(group: GroupType, index: number) {
+    return group.id ?? `group-${index}`;
+}
 
 export function Group() {
-    const { data: groups } = useGroupList();
+    const t = useTranslations('group');
+    const tCommon = useTranslations('common');
+    const isMobile = useIsMobile();
+    const { data: groups, isLoading, error, refetch } = useGroupList();
     const pageKey = 'group' as const;
-    const searchTerm = useSearchStore((s) => s.getSearchTerm(pageKey));
+    const rawSearchTerm = useSearchStore((s) => s.getSearchTerm(pageKey));
+    const searchTerm = useDeferredValue(rawSearchTerm);
     const sortField = useToolbarViewOptionsStore((s) => s.getSortField(pageKey));
     const sortOrder = useToolbarViewOptionsStore((s) => s.getSortOrder(pageKey));
 
@@ -35,13 +49,54 @@ export function Group() {
         return !term ? sortedGroups : sortedGroups.filter((g) => g.name.toLowerCase().includes(term));
     }, [sortedGroups, searchTerm]);
 
+    const renderGroupCard = useCallback((group: GroupType) => <GroupCard group={group} />, []);
+
+    if (isLoading && !groups) {
+        return (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {Array.from({ length: 6 }).map((_, index) => (
+                    <div
+                        key={index}
+                        className="h-64 animate-pulse rounded-3xl border border-border/70 bg-muted/40"
+                    />
+                ))}
+            </div>
+        );
+    }
+
+    if (error && !groups) {
+        return (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-3xl border border-destructive/30 bg-destructive/10 px-4 py-10 text-center">
+                <AlertCircle className="size-6 text-destructive" />
+                <p className="text-sm text-destructive">
+                    {error instanceof Error ? error.message : t('list.loadFailed')}
+                </p>
+                <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
+                    {tCommon('retry')}
+                </Button>
+            </div>
+        );
+    }
+
+    if (visibleGroups.length === 0) {
+        return (
+            <div className="flex flex-col items-center justify-center gap-2 rounded-3xl border border-border/70 bg-card/70 px-4 py-12 text-center text-muted-foreground">
+                <FolderTree className="size-7 opacity-50" />
+                <p className="text-sm">
+                    {searchTerm.trim() ? t('list.emptyFiltered') : t('list.empty')}
+                </p>
+            </div>
+        );
+    }
+
     return (
         <VirtualizedGrid
             items={visibleGroups}
-            columns={{ default: 1, md: 2, lg: 3 }}
-            estimateItemHeight={520}
-            getItemKey={(group, index) => group.id ?? `group-${index}`}
-            renderItem={(group) => <GroupCard group={group} />}
+            columns={GROUP_GRID_COLUMNS}
+            estimateItemHeight={isMobile ? 210 : 520}
+            gap={isMobile ? 12 : 16}
+            getItemKey={getGroupItemKey}
+            renderItem={renderGroupCard}
         />
     );
 }

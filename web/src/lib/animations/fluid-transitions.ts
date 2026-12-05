@@ -34,17 +34,15 @@ export const SPRING = {
  * 磁性吸附进入动画
  */
 export const ENTRANCE_VARIANTS = {
-    // 导航栏进入
+    // 导航栏进入（仅使用 GPU 合成属性，避免移动端 filter blur 掉帧）
     navbar: {
         initial: {
             opacity: 0,
-            scale: 0.2,
-            filter: "blur(10px)",
+            scale: 0.9,
         },
         animate: {
             opacity: 1,
             scale: 1,
-            filter: "blur(0px)",
             transition: SPRING.smooth,
         },
     } as Variants,
@@ -52,16 +50,15 @@ export const ENTRANCE_VARIANTS = {
     // 主内容进入
     content: {
         initial: {
-            scale: 0.8,
+            scale: 0.98,
             opacity: 0,
         },
         animate: {
             scale: 1,
             opacity: 1,
             transition: {
-                duration: 0.5,
+                duration: 0.28,
                 ease: EASING.easeOutExpo,
-                delay: 0.1,
             },
         },
     } as Variants,
@@ -69,18 +66,16 @@ export const ENTRANCE_VARIANTS = {
     // 头部进入
     header: {
         initial: {
-            y: 100,
+            y: 24,
             opacity: 0,
-            filter: "blur(10px)",
         },
         animate: {
             y: 0,
             opacity: 1,
-            filter: "blur(0px)",
             transition: {
-                duration: 0.5,
+                duration: 0.35,
                 ease: EASING.easeOutExpo,
-                delay: 0.1,
+                delay: 0.05,
             },
         },
     } as Variants,

@@ -58,7 +58,7 @@ export function APIKeyDashboard() {
 
     if (error || !data) {
         return (
-            <div className="min-h-screen flex items-center justify-center">
+            <div className="min-h-dvh flex items-center justify-center px-4">
                 <div className="text-center space-y-4">
                     <p className="text-destructive font-medium">{t('error')}</p>
                     <Button onClick={logout} variant="outline" className="rounded-xl">
@@ -107,37 +107,55 @@ export function APIKeyDashboard() {
     };
 
     return (
-        <div className="mx-auto max-w-6xl px-3 md:px-6">
+        <div className="mx-auto max-w-6xl pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(2rem,env(safe-area-inset-bottom))] md:pl-6 md:pr-6">
             {/* Header - Consistent with app.tsx */}
-            <header className="my-6 flex items-center gap-2 px-2">
-                <Logo size={48} />
-                <h1 className="ml-2 flex-1 truncate text-2xl font-bold tracking-tight">octopus</h1>
-                <div className="flex items-center gap-2">
-                    <Button variant="ghost" size="icon" onClick={toggleTheme} className="rounded-xl hover:bg-accent">
+            <header className="flex items-center gap-2 px-1 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-4 md:my-6 md:px-2 md:pt-0 md:pb-0">
+                <Logo size={36} className="shrink-0 md:size-12" />
+                <h1 className="ml-1 flex-1 truncate text-xl font-bold tracking-tight md:ml-2 md:text-2xl">octopus</h1>
+                <div className="flex items-center gap-1 md:gap-2">
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Toggle theme"
+                        onClick={toggleTheme}
+                        className="rounded-xl hover:bg-accent"
+                    >
                         <Sun className="size-4 rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0" />
                         <Moon className="absolute size-4 rotate-90 scale-0 transition-all dark:rotate-0 dark:scale-100" />
                     </Button>
-                    <Button variant="ghost" size="icon" onClick={toggleLanguage} className="rounded-xl hover:bg-accent">
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Switch language"
+                        onClick={toggleLanguage}
+                        className="rounded-xl hover:bg-accent"
+                    >
                         <Languages className="size-4" />
                     </Button>
-                    <div className="w-px h-6 bg-border mx-1" />
-                    <Button variant="ghost" size="icon" onClick={logout} className="rounded-xl hover:bg-destructive/10 hover:text-destructive">
+                    <div className="w-px h-6 bg-border mx-0.5 md:mx-1" />
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={t('logout')}
+                        onClick={logout}
+                        className="rounded-xl hover:bg-destructive/10 hover:text-destructive"
+                    >
                         <LogOut className="size-4" />
                     </Button>
                 </div>
             </header>
 
-            <main className="mb-10">
-                <PageWrapper className="space-y-6">
+            <main className="mb-6 md:mb-10">
+                <PageWrapper className="space-y-4 sm:space-y-6" childLayout={false}>
                     {/* Hero: Identity + Limits */}
-                    <div className="overflow-hidden rounded-3xl border bg-card">
+                    <div className="overflow-hidden rounded-2xl sm:rounded-3xl border bg-card">
                         <div className="grid grid-cols-1 md:grid-cols-2">
                             {/* Left: Key Info */}
-                            <div className="p-6 md:p-8 flex flex-col relative">
-                                <KeyRound aria-hidden="true" className="pointer-events-none absolute top-6 right-6 h-27 w-27 text-muted-foreground/10" />
-                                <h2 className="text-2xl font-bold truncate pr-16">{info.name}</h2>
-                                <div className="mt-4 flex items-center gap-2 rounded-xl border border-border/50 bg-muted/50 p-3">
-                                    <code className="flex-1 font-mono text-sm truncate">
+                            <div className="p-4 sm:p-6 md:p-8 flex flex-col relative">
+                                <KeyRound aria-hidden="true" className="pointer-events-none absolute top-4 right-4 sm:top-6 sm:right-6 h-20 w-20 sm:h-27 sm:w-27 text-muted-foreground/10" />
+                                <h2 className="text-xl sm:text-2xl font-bold truncate pr-14 sm:pr-16">{info.name}</h2>
+                                <div className="mt-4 flex items-center gap-2 rounded-xl border border-border/50 bg-muted/50 p-2.5 sm:p-3">
+                                    <code className="flex-1 font-mono text-xs sm:text-sm truncate">
                                         {info.api_key.slice(0, 11)}********{info.api_key.slice(-4)}
                                     </code>
                                     <CopyIconButton
@@ -148,8 +166,8 @@ export function APIKeyDashboard() {
                                     />
                                 </div>
                                 {/* Expiry & Quota inline */}
-                                <div className="mt-auto pt-6 text-sm">
-                                    <div className="flex items-center justify-between">
+                                <div className="mt-auto pt-4 sm:pt-6 text-sm">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
                                         <span className="flex items-center gap-2 text-muted-foreground"><Calendar className="w-4 h-4" />{t('expireAt')}</span>
                                         {expireAt ? (
                                             <span className={`font-medium ${isExpired ? 'text-destructive' : ''}`}>
@@ -164,12 +182,12 @@ export function APIKeyDashboard() {
                                 </div>
                             </div>
                             {/* Right: Quota visual */}
-                            <div className="relative flex flex-col justify-center border-t bg-muted/30 p-6 md:border-l md:border-t-0 md:p-8">
-                                <Wallet aria-hidden="true" className="pointer-events-none absolute top-6 right-6 h-27 w-27 text-muted-foreground/10" />
-                                <div className="text-lg text-muted-foreground uppercase tracking-wider mb-2">{t('totalCost')}</div>
-                                <div className="text-6xl font-bold text-chart-1">
+                            <div className="relative flex flex-col justify-center border-t bg-muted/30 p-4 sm:p-6 md:border-l md:border-t-0 md:p-8">
+                                <Wallet aria-hidden="true" className="pointer-events-none absolute top-4 right-4 sm:top-6 sm:right-6 h-20 w-20 sm:h-27 sm:w-27 text-muted-foreground/10" />
+                                <div className="text-sm sm:text-lg text-muted-foreground uppercase tracking-wider mb-1.5 sm:mb-2">{t('totalCost')}</div>
+                                <div className="text-4xl sm:text-6xl font-bold text-chart-1 tabular-nums">
                                     <AnimatedNumber value={stats.total_cost.formatted.value} />
-                                    <span className="text-lg font-normal text-muted-foreground ml-1">{stats.total_cost.formatted.unit}</span>
+                                    <span className="text-base sm:text-lg font-normal text-muted-foreground ml-1">{stats.total_cost.formatted.unit}</span>
                                 </div>
                                 {maxCost > 0 && (
                                     <div className="mt-4">

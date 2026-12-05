@@ -19,9 +19,11 @@ import {
   FloatingArrow,
   type UseFloatingReturn,
 } from '@floating-ui/react';
+import { Slot as RadixSlot } from '@radix-ui/react-slot';
 
 import { getStrictContext } from '@/lib/get-strict-context';
 import { Slot, type WithAsChild } from '@/components/animate-ui/primitives/animate/slot';
+import { useIsMobile } from '@/hooks/use-mobile';
 
 type Side = 'top' | 'bottom' | 'left' | 'right';
 type Align = 'start' | 'center' | 'end';
@@ -38,6 +40,7 @@ type TooltipData = {
 };
 
 type GlobalTooltipContextType = {
+  disabled: boolean;
   showTooltip: (data: TooltipData) => void;
   hideTooltip: () => void;
   hideImmediate: () => void;
@@ -69,6 +72,12 @@ const [LocalTooltipProvider, useTooltip] = getStrictContext<TooltipContextType>(
 
 type TooltipPosition = { x: number; y: number };
 
+const DEFAULT_TOOLTIP_TRANSITION: Transition = {
+  type: 'spring',
+  stiffness: 300,
+  damping: 35,
+};
+
 function getResolvedSide(placement: Side | `${Side}-${Align}`) {
   if (placement.includes('-')) {
     return placement.split('-')[0] as Side;
@@ -96,42 +105,58 @@ function TooltipProvider({
   id,
   openDelay = 700,
   closeDelay = 300,
-  transition = { type: 'spring', stiffness: 300, damping: 35 },
+  transition = DEFAULT_TOOLTIP_TRANSITION,
 }: TooltipProviderProps) {
+  const isMobile = useIsMobile();
+  const disabled = isMobile;
   const globalId = React.useId();
   const [currentTooltip, setCurrentTooltip] =
     React.useState<TooltipData | null>(null);
+  const currentTooltipRef = React.useRef<TooltipData | null>(null);
   const timeoutRef = React.useRef<number | null>(null);
   const lastCloseTimeRef = React.useRef<number>(0);
   const referenceElRef = React.useRef<HTMLElement | null>(null);
 
+  React.useEffect(() => {
+    currentTooltipRef.current = currentTooltip;
+  }, [currentTooltip]);
+
   const showTooltip = React.useCallback(
     (data: TooltipData) => {
+      if (disabled) return;
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
-      if (currentTooltip !== null) {
+      if (currentTooltipRef.current !== null) {
+        currentTooltipRef.current = data;
         setCurrentTooltip(data);
         return;
       }
       const now = Date.now();
       const delay = now - lastCloseTimeRef.current < closeDelay ? 0 : openDelay;
-      timeoutRef.current = window.setTimeout(
-        () => setCurrentTooltip(data),
-        delay,
-      );
+      timeoutRef.current = window.setTimeout(() => {
+        currentTooltipRef.current = data;
+        setCurrentTooltip(data);
+      }, delay);
     },
-    [openDelay, closeDelay, currentTooltip],
+    [disabled, openDelay, closeDelay],
   );
 
   const hideTooltip = React.useCallback(() => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    if (currentTooltipRef.current === null) return;
     timeoutRef.current = window.setTimeout(() => {
+      currentTooltipRef.current = null;
       setCurrentTooltip(null);
       lastCloseTimeRef.current = Date.now();
     }, closeDelay);
   }, [closeDelay]);
 
   const hideImmediate = React.useCallback(() => {
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    if (timeoutRef.current) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+    if (currentTooltipRef.current === null) return;
+    currentTooltipRef.current = null;
     setCurrentTooltip(null);
     lastCloseTimeRef.current = Date.now();
   }, []);
@@ -141,34 +166,66 @@ function TooltipProvider({
   }, []);
 
   React.useEffect(() => {
+    if (disabled) {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
+      if (currentTooltipRef.current !== null) {
+        currentTooltipRef.current = null;
+        queueMicrotask(() => setCurrentTooltip(null));
+      }
+      return;
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') hideImmediate();
     };
     window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('scroll', hideImmediate, true);
-    window.addEventListener('resize', hideImmediate, true);
+    window.addEventListener('scroll', hideImmediate, { capture: true, passive: true });
+    window.addEventListener('resize', hideImmediate, { capture: true, passive: true });
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('scroll', hideImmediate, true);
       window.removeEventListener('resize', hideImmediate, true);
     };
-  }, [hideImmediate]);
+  }, [disabled, hideImmediate]);
 
+  const resolvedGlobalId = id ?? globalId;
+
+  const contextValue = React.useMemo<GlobalTooltipContextType>(
+    () => ({
+      disabled,
+      showTooltip,
+      hideTooltip,
+      hideImmediate,
+      currentTooltip: disabled ? null : currentTooltip,
+      transition,
+      globalId: resolvedGlobalId,
+      setReferenceEl,
+      referenceElRef,
+    }),
+    [
+      disabled,
+      showTooltip,
+      hideTooltip,
+      hideImmediate,
+      currentTooltip,
+      transition,
+      resolvedGlobalId,
+      setReferenceEl,
+    ],
+  );
+
+  // 保持 Provider 拓扑稳定（不因断点切换重挂载整个应用树），且不将全站包裹进 LayoutGroup
   return (
-    <GlobalTooltipProvider
-      value={{
-        showTooltip,
-        hideTooltip,
-        hideImmediate,
-        currentTooltip,
-        transition,
-        globalId: id ?? globalId,
-        setReferenceEl,
-        referenceElRef,
-      }}
-    >
-      <LayoutGroup>{children}</LayoutGroup>
-      <TooltipOverlay />
+    <GlobalTooltipProvider value={contextValue}>
+      {children}
+      {!disabled && (
+        <LayoutGroup>
+          <TooltipOverlay />
+        </LayoutGroup>
+      )}
     </GlobalTooltipProvider>
   );
 }
@@ -373,20 +430,23 @@ function Tooltip({
   const [props, setProps] = React.useState<HTMLMotionProps<'div'>>({});
   const [asChild, setAsChild] = React.useState(false);
 
+  const contextValue = React.useMemo<TooltipContextType>(
+    () => ({
+      props,
+      setProps,
+      asChild,
+      setAsChild,
+      side,
+      sideOffset,
+      align,
+      alignOffset,
+      id,
+    }),
+    [props, asChild, side, sideOffset, align, alignOffset, id],
+  );
+
   return (
-    <LocalTooltipProvider
-      value={{
-        props,
-        setProps,
-        asChild,
-        setAsChild,
-        side,
-        sideOffset,
-        align,
-        alignOffset,
-        id,
-      }}
-    >
+    <LocalTooltipProvider value={contextValue}>
       {children}
     </LocalTooltipProvider>
   );
@@ -394,14 +454,14 @@ function Tooltip({
 
 type TooltipContentProps = WithAsChild<HTMLMotionProps<'div'>>;
 
-function shallowEqualWithoutChildren(
+function shallowEqualProps(
   a?: HTMLMotionProps<'div'>,
   b?: HTMLMotionProps<'div'>,
 ) {
   if (a === b) return true;
   if (!a || !b) return false;
-  const keysA = Object.keys(a).filter((k) => k !== 'children');
-  const keysB = Object.keys(b).filter((k) => k !== 'children');
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
   for (const k of keysA) {
     // @ts-expect-error index
@@ -411,26 +471,37 @@ function shallowEqualWithoutChildren(
 }
 
 function TooltipContent({ asChild = false, ...props }: TooltipContentProps) {
+  const { disabled } = useGlobalTooltip();
   const { setProps, setAsChild } = useTooltip();
   const lastPropsRef = React.useRef<HTMLMotionProps<'div'> | undefined>(
     undefined,
   );
+  const lastAsChildRef = React.useRef<boolean | undefined>(undefined);
 
   React.useEffect(() => {
-    if (!shallowEqualWithoutChildren(lastPropsRef.current, props)) {
+    // 移动端禁用 Tooltip 时不写 state，消除卡片列表挂载期的级联二次渲染风暴
+    if (disabled) return;
+    if (!shallowEqualProps(lastPropsRef.current, props)) {
       lastPropsRef.current = props;
       setProps(props);
     }
-  }, [props, setProps]);
+  }, [disabled, props, setProps]);
 
   React.useEffect(() => {
-    setAsChild(asChild);
-  }, [asChild, setAsChild]);
+    if (disabled) return;
+    if (lastAsChildRef.current !== asChild) {
+      lastAsChildRef.current = asChild;
+      setAsChild(asChild);
+    }
+  }, [disabled, asChild, setAsChild]);
 
   return null;
 }
 
-type TooltipTriggerProps = WithAsChild<HTMLMotionProps<'div'>>;
+type TooltipTriggerProps = Omit<React.ComponentProps<'div'>, 'ref'> & {
+  ref?: React.Ref<HTMLDivElement>;
+  asChild?: boolean;
+};
 
 function TooltipTrigger({
   ref,
@@ -452,6 +523,7 @@ function TooltipTrigger({
     id,
   } = useTooltip();
   const {
+    disabled,
     showTooltip,
     hideTooltip,
     hideImmediate,
@@ -465,7 +537,7 @@ function TooltipTrigger({
   const suppressNextFocusRef = React.useRef(false);
 
   const handleOpen = React.useCallback(() => {
-    if (!triggerRef.current) return;
+    if (disabled || !triggerRef.current) return;
     setReferenceEl(triggerRef.current);
     const rect = triggerRef.current.getBoundingClientRect();
     showTooltip({
@@ -479,6 +551,7 @@ function TooltipTrigger({
       id,
     });
   }, [
+    disabled,
     showTooltip,
     setReferenceEl,
     contentProps,
@@ -493,6 +566,7 @@ function TooltipTrigger({
   const handlePointerDown = React.useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       onPointerDown?.(e);
+      if (disabled) return;
       if (currentTooltip?.id === id) {
         suppressNextFocusRef.current = true;
         hideImmediate();
@@ -501,43 +575,59 @@ function TooltipTrigger({
         });
       }
     },
-    [onPointerDown, currentTooltip?.id, id, hideImmediate],
+    [disabled, onPointerDown, currentTooltip?.id, id, hideImmediate],
   );
 
   const handleMouseEnter = React.useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       onMouseEnter?.(e);
-      handleOpen();
+      if (!disabled) handleOpen();
     },
-    [handleOpen, onMouseEnter],
+    [disabled, handleOpen, onMouseEnter],
   );
 
   const handleMouseLeave = React.useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       onMouseLeave?.(e);
-      hideTooltip();
+      if (!disabled) hideTooltip();
     },
-    [hideTooltip, onMouseLeave],
+    [disabled, hideTooltip, onMouseLeave],
   );
 
   const handleFocus = React.useCallback(
     (e: React.FocusEvent<HTMLDivElement>) => {
       onFocus?.(e);
-      if (suppressNextFocusRef.current) return;
+      if (disabled || suppressNextFocusRef.current) return;
       handleOpen();
     },
-    [handleOpen, onFocus],
+    [disabled, handleOpen, onFocus],
   );
 
   const handleBlur = React.useCallback(
     (e: React.FocusEvent<HTMLDivElement>) => {
       onBlur?.(e);
-      hideTooltip();
+      if (!disabled) hideTooltip();
     },
-    [hideTooltip, onBlur],
+    [disabled, hideTooltip, onBlur],
   );
 
-  const Component = asChild ? Slot : motion.div;
+  // 统一使用 RadixSlot / 原生 div，彻底移除全站 Trigger 上的 motion.div 与 motion.create() 开销且保持拓扑稳定
+  const Component = asChild ? RadixSlot : 'div';
+
+  if (disabled) {
+    return (
+      <Component
+        ref={triggerRef}
+        onPointerDown={onPointerDown}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        data-slot="tooltip-trigger"
+        {...props}
+      />
+    );
+  }
 
   return (
     <Component

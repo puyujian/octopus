@@ -1,36 +1,52 @@
-
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from "motion/react"
+import { lazy, Suspense, useEffect, useRef } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '@/api/endpoints/user';
-import { LoginForm } from '@/components/modules/login';
-import { APIKeyDashboard } from '@/components/modules/apikey-dashboard';
 import { ContentLoader } from '@/route/content-loader';
-import { NavBar, useNavStore } from '@/components/modules/navbar';
-import { useTranslations } from 'next-intl'
-import Logo, { LOGO_DRAW_END_MS } from '@/components/modules/logo';
+import { NavBar, useNavStore, syncNavWithHash } from '@/components/modules/navbar';
+import { useTranslations } from 'next-intl';
+import Logo from '@/components/modules/logo';
 import { Toolbar } from '@/components/modules/toolbar';
 import { ChannelTabSwitcher } from '@/components/modules/channel/TabSwitcher';
-import { ProxyPoolDialog } from '@/components/modules/proxy-pool/ProxyPoolDialog';
+import { ProxyPoolDialogHost } from '@/components/modules/proxy-pool/ProxyPoolDialogHost';
 import { ENTRANCE_VARIANTS } from '@/lib/animations/fluid-transitions';
 import { useQueryClient } from '@tanstack/react-query';
 import { CONTENT_MAP } from '@/route';
 import { apiClient } from '@/api/client';
 import { logger } from '@/lib/logger';
+import { useHomeViewStore } from '@/components/modules/home/store';
+import { useChannelTabStore } from '@/components/modules/channel/tab-store';
+import { useIsMobile } from '@/hooks/use-mobile';
 
-const RETURNING_USER_KEY = 'octopus_visited';
-const RETURNING_LOGO_MS = 300;
+const LoginForm = lazy(() =>
+    import('@/components/modules/login').then((m) => ({ default: m.LoginForm }))
+);
+const APIKeyDashboard = lazy(() =>
+    import('@/components/modules/apikey-dashboard').then((m) => ({ default: m.APIKeyDashboard }))
+);
+
+function FullscreenFallback() {
+    return (
+        <div className="min-h-dvh flex items-center justify-center bg-background">
+            <Logo size={96} animate />
+        </div>
+    );
+}
 
 export function AppContainer() {
     const { isAuthenticated, isAPIKeyAuth, isLoading: authLoading } = useAuth();
-    const { activeItem, direction } = useNavStore();
+    const activeItem = useNavStore((state) => state.activeItem);
+    const direction = useNavStore((state) => state.direction);
+    const isMobile = useIsMobile();
     const t = useTranslations('navbar');
     const queryClient = useQueryClient();
-
-    // Logo 动画完成状态 — 回访用户缩短动画时间
-    const [logoAnimationComplete, setLogoAnimationComplete] = useState(false);
     const bootstrapStartedRef = useRef(false);
+
+    // 同步 URL hash 导航（支持刷新保持、链接直达、浏览器前进/后退）
+    useEffect(() => {
+        return syncNavWithHash();
+    }, []);
 
     // 首屏最早的 server-rendered loader：一旦客户端开始渲染，就淡出移除
     useEffect(() => {
@@ -42,98 +58,104 @@ export function AppContainer() {
         return () => clearTimeout(timer);
     }, []);
 
-    useEffect(() => {
-        const isReturning = sessionStorage.getItem(RETURNING_USER_KEY) === '1';
-        const duration = isReturning ? RETURNING_LOGO_MS : LOGO_DRAW_END_MS;
-        const timer = setTimeout(() => {
-            setLogoAnimationComplete(true);
-            sessionStorage.setItem(RETURNING_USER_KEY, '1');
-        }, duration);
-        return () => clearTimeout(timer);
-    }, []);
-
     // 后台预取数据 — 不阻塞内容渲染，React Query 缓存就绪后自动触发组件重渲染
     useEffect(() => {
+        if (!isAuthenticated) {
+            bootstrapStartedRef.current = false;
+            return;
+        }
         if (authLoading) return;
-        if (!isAuthenticated) return;
-
         if (bootstrapStartedRef.current) return;
         bootstrapStartedRef.current = true;
 
         const prefetches: Array<Promise<unknown>> = [];
 
-        // API Key 认证模式：预取 dashboard stats
         if (isAPIKeyAuth) {
             prefetches.push(
                 queryClient.prefetchQuery({
                     queryKey: ['apikey', 'dashboard', 'stats'],
-                    queryFn: async () => apiClient.get('/api/v1/apikey/stats'),
+                    queryFn: ({ signal }) => apiClient.get('/api/v1/apikey/stats', undefined, { signal }),
                 })
             );
         } else {
-            // 普通用户认证模式：预取对应页面数据
-            const component = CONTENT_MAP[activeItem];
+            const currentItem = useNavStore.getState().activeItem;
+            const component = CONTENT_MAP[currentItem];
             if (component?.preload) {
                 prefetches.push(component.preload());
             }
 
-            switch (activeItem) {
+            switch (currentItem) {
                 case 'home': {
-                    prefetches.push(
-                        queryClient.prefetchQuery({
-                            queryKey: ['stats', 'total'],
-                            queryFn: async () => apiClient.get('/api/v1/stats/total'),
-                        })
-                    );
+                    const period = useHomeViewStore.getState().chartPeriod;
+                    // Activity 始终需要 daily，Rank 始终需要 channels/list
                     prefetches.push(
                         queryClient.prefetchQuery({
                             queryKey: ['stats', 'daily'],
-                            queryFn: async () => apiClient.get('/api/v1/stats/daily'),
-                        })
-                    );
-                    prefetches.push(
-                        queryClient.prefetchQuery({
-                            queryKey: ['stats', 'hourly'],
-                            queryFn: async () => apiClient.get('/api/v1/stats/hourly'),
+                            queryFn: ({ signal }) => apiClient.get('/api/v1/stats/daily', undefined, { signal }),
                         })
                     );
                     prefetches.push(
                         queryClient.prefetchQuery({
                             queryKey: ['channels', 'list'],
-                            queryFn: async () => apiClient.get('/api/v1/channel/list'),
+                            queryFn: ({ signal }) => apiClient.get('/api/v1/channel/list', undefined, { signal }),
                         })
                     );
+                    if (period === '1') {
+                        prefetches.push(
+                            queryClient.prefetchQuery({
+                                queryKey: ['stats', 'hourly'],
+                                queryFn: ({ signal }) => apiClient.get('/api/v1/stats/hourly', undefined, { signal }),
+                            })
+                        );
+                    } else if (period === 'all') {
+                        prefetches.push(
+                            queryClient.prefetchQuery({
+                                queryKey: ['stats', 'total'],
+                                queryFn: ({ signal }) => apiClient.get('/api/v1/stats/total', undefined, { signal }),
+                            })
+                        );
+                    }
                     break;
                 }
                 case 'site': {
                     prefetches.push(
                         queryClient.prefetchQuery({
                             queryKey: ['sites', 'list'],
-                            queryFn: async () => apiClient.get('/api/v1/site/list'),
+                            queryFn: ({ signal }) => apiClient.get('/api/v1/site/list', undefined, { signal }),
                         })
                     );
                     break;
                 }
                 case 'channel': {
-                    prefetches.push(
-                        queryClient.prefetchQuery({
-                            queryKey: ['channels', 'list'],
-                            queryFn: async () => apiClient.get('/api/v1/channel/list'),
-                        })
-                    );
+                    const activeTab = useChannelTabStore.getState().activeTab;
+                    if (activeTab === 'site') {
+                        prefetches.push(
+                            queryClient.prefetchQuery({
+                                queryKey: ['site-channel', 'list', { includeHistory: true }],
+                                queryFn: ({ signal }) => apiClient.get('/api/v1/site-channel/list?include_history=true', undefined, { signal }),
+                            })
+                        );
+                    } else {
+                        prefetches.push(
+                            queryClient.prefetchQuery({
+                                queryKey: ['channels', 'list'],
+                                queryFn: ({ signal }) => apiClient.get('/api/v1/channel/list', undefined, { signal }),
+                            })
+                        );
+                    }
                     break;
                 }
                 case 'group': {
                     prefetches.push(
                         queryClient.prefetchQuery({
                             queryKey: ['groups', 'list'],
-                            queryFn: async () => apiClient.get('/api/v1/group/list'),
+                            queryFn: ({ signal }) => apiClient.get('/api/v1/group/list', undefined, { signal }),
                         })
                     );
                     prefetches.push(
                         queryClient.prefetchQuery({
                             queryKey: ['models', 'channel'],
-                            queryFn: async () => apiClient.get('/api/v1/model/channel'),
+                            queryFn: ({ signal }) => apiClient.get('/api/v1/model/channel', undefined, { signal }),
                         })
                     );
                     break;
@@ -142,7 +164,7 @@ export function AppContainer() {
                     prefetches.push(
                         queryClient.prefetchQuery({
                             queryKey: ['models', 'list'],
-                            queryFn: async () => apiClient.get('/api/v1/model/list'),
+                            queryFn: ({ signal }) => apiClient.get('/api/v1/model/list', undefined, { signal }),
                         })
                     );
                     break;
@@ -151,7 +173,7 @@ export function AppContainer() {
                     prefetches.push(
                         queryClient.prefetchQuery({
                             queryKey: ['apikeys', 'list'],
-                            queryFn: async () => apiClient.get('/api/v1/apikey/list'),
+                            queryFn: ({ signal }) => apiClient.get('/api/v1/apikey/list', undefined, { signal }),
                         })
                     );
                     break;
@@ -161,40 +183,35 @@ export function AppContainer() {
             }
         }
 
-        // 后台静默运行，不阻塞渲染
         Promise.allSettled(prefetches).catch((e) => {
             logger.warn('bootstrap prefetch failed:', e);
         });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [authLoading, isAuthenticated]);
+    }, [authLoading, isAuthenticated, isAPIKeyAuth, queryClient]);
 
-    // 加载状态 — 仅等待认证和 Logo 动画，不再等待数据预取
-    const isLoading = authLoading || !logoAnimationComplete;
-
-    // 加载页面
-    if (isLoading) {
-        return (
-            <div className="min-h-screen flex items-center justify-center bg-background">
-                <Logo size={120} animate />
-            </div>
-        );
+    // 仅以认证检查作为门控，取消人为 Logo 动画延迟阻塞
+    if (authLoading) {
+        return <FullscreenFallback />;
     }
 
     // API Key 认证模式 - 显示 API Key Dashboard
     if (isAPIKeyAuth) {
         return (
-            <AnimatePresence mode="wait">
-                <APIKeyDashboard key="apikey-dashboard" />
-            </AnimatePresence>
+            <Suspense fallback={<FullscreenFallback />}>
+                <AnimatePresence mode="wait">
+                    <APIKeyDashboard key="apikey-dashboard" />
+                </AnimatePresence>
+            </Suspense>
         );
     }
 
     // 登录页面
     if (!isAuthenticated) {
         return (
-            <AnimatePresence mode="wait">
-                <LoginForm key="login" />
-            </AnimatePresence>
+            <Suspense fallback={<FullscreenFallback />}>
+                <AnimatePresence mode="wait">
+                    <LoginForm key="login" />
+                </AnimatePresence>
+            </Suspense>
         );
     }
 
@@ -202,68 +219,70 @@ export function AppContainer() {
     return (
         <motion.div
             key="main-app"
-            initial={{ opacity: 0 }}
+            initial={isMobile ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
-            transition={{ duration: 0.3 }}
-            className="mx-auto flex h-dvh max-w-6xl flex-col overflow-hidden px-3 md:grid md:grid-cols-[auto_1fr] md:gap-6 md:px-6"
+            transition={{ duration: isMobile ? 0 : 0.2 }}
+            className="mx-auto flex h-dvh max-w-6xl flex-col overflow-hidden pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] md:grid md:grid-cols-[auto_1fr] md:gap-6 md:pl-6 md:pr-6"
         >
             <NavBar />
             <main className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
-                <header className="my-6 flex flex-none items-start gap-x-2 px-2">
-                    <Logo size={48} />
-                    <div className="flex-1 overflow-hidden pb-2 sm:pb-0">
-                        <AnimatePresence mode="wait" custom={direction}>
+                <header className="relative grid flex-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 pt-[calc(0.5rem+env(safe-area-inset-top))] pb-2 md:my-6 md:grid-cols-[auto_auto_minmax(0,1fr)_auto] md:items-center md:gap-y-0 md:pt-0 md:pb-0 md:px-2">
+                    <Logo size={34} className="col-start-1 row-start-1 shrink-0 md:size-12" />
+                    <div className="col-start-2 row-start-1 min-w-0 overflow-hidden">
+                        <AnimatePresence mode={isMobile ? 'sync' : 'wait'} initial={false} custom={direction}>
                             <motion.div
                                 key={activeItem}
                                 custom={direction}
                                 variants={{
-                                    initial: (direction: number) => ({
-                                        y: 32 * direction,
-                                        opacity: 0
+                                    initial: (dir: number) => ({
+                                        y: isMobile ? 0 : 20 * dir,
+                                        opacity: isMobile ? 1 : 0,
                                     }),
                                     animate: {
                                         y: 0,
-                                        opacity: 1
+                                        opacity: 1,
                                     },
-                                    exit: (direction: number) => ({
-                                        y: -32 * direction,
-                                        opacity: 0
-                                    })
+                                    exit: (dir: number) => ({
+                                        y: isMobile ? 0 : -20 * dir,
+                                        opacity: isMobile ? 1 : 0,
+                                    }),
                                 }}
-                                initial="initial"
+                                initial={isMobile ? false : 'initial'}
                                 animate="animate"
                                 exit="exit"
-                                transition={{ duration: 0.3 }}
-                                className="flex flex-col sm:flex-row sm:items-baseline gap-2 sm:gap-6"
+                                transition={{ duration: isMobile ? 0 : 0.2 }}
+                                className="flex min-w-0 items-baseline"
                             >
-                                <span className="text-3xl font-bold mt-1">{t(activeItem)}</span>
-                                {activeItem === 'channel' && <ChannelTabSwitcher />}
+                                <h1 className="truncate text-lg font-bold tracking-tight sm:text-2xl md:mt-1 md:text-3xl">
+                                    {t(activeItem)}
+                                </h1>
                             </motion.div>
                         </AnimatePresence>
                     </div>
-                    <div className="ml-auto flex items-center gap-3 relative min-h-[36px]">
+                    {activeItem === 'channel' && (
+                        <div className="col-span-3 row-start-2 min-w-0 md:col-span-1 md:col-start-3 md:row-start-1 md:self-baseline md:pl-4">
+                            <ChannelTabSwitcher />
+                        </div>
+                    )}
+                    <div className="col-start-3 row-start-1 justify-self-end flex min-h-11 items-center gap-1 md:relative md:col-start-4 md:min-h-[36px] md:gap-3">
                         <Toolbar />
                     </div>
-                    <ProxyPoolDialog />
                 </header>
-                <AnimatePresence mode="wait" initial={false}>
+                <AnimatePresence mode={isMobile ? 'sync' : 'wait'} initial={false}>
                     <motion.div
                         key={activeItem}
                         variants={ENTRANCE_VARIANTS.content}
-                        initial="initial"
+                        initial={isMobile ? false : 'initial'}
                         animate="animate"
-                        exit={{
-                            opacity: 0,
-                            scale: 0.98,
-                        }}
-                        transition={{ duration: 0.25 }}
+                        exit={isMobile ? { opacity: 1 } : { opacity: 0, scale: 0.98 }}
+                        transition={{ duration: isMobile ? 0 : 0.2 }}
                         className="h-full min-h-0 flex-1"
                     >
                         <ContentLoader activeRoute={activeItem} />
                     </motion.div>
                 </AnimatePresence>
+                <ProxyPoolDialogHost />
             </main>
         </motion.div>
     );
 }
-

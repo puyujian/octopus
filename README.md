@@ -191,9 +191,9 @@ All configuration options can be overridden via environment variables using the 
 <td align="center"><b>Group Management</b></td>
 </tr>
 <tr>
-<td><img src="web/public/screenshot/desktop-home.png" alt="Dashboard" width="400"></td>
-<td><img src="web/public/screenshot/desktop-channel.png" alt="Channel" width="400"></td>
-<td><img src="web/public/screenshot/desktop-group.png" alt="Group" width="400"></td>
+<td><img src="docs/screenshot/desktop-home.png" alt="Dashboard" width="400"></td>
+<td><img src="docs/screenshot/desktop-channel.png" alt="Channel" width="400"></td>
+<td><img src="docs/screenshot/desktop-group.png" alt="Group" width="400"></td>
 </tr>
 <tr>
 <td align="center"><b>Price Management</b></td>
@@ -201,9 +201,9 @@ All configuration options can be overridden via environment variables using the 
 <td align="center"><b>Settings</b></td>
 </tr>
 <tr>
-<td><img src="web/public/screenshot/desktop-price.png" alt="Price Management" width="400"></td>
-<td><img src="web/public/screenshot/desktop-log.png" alt="Logs" width="400"></td>
-<td><img src="web/public/screenshot/desktop-setting.png" alt="Settings" width="400"></td>
+<td><img src="docs/screenshot/desktop-price.png" alt="Price Management" width="400"></td>
+<td><img src="docs/screenshot/desktop-log.png" alt="Logs" width="400"></td>
+<td><img src="docs/screenshot/desktop-setting.png" alt="Settings" width="400"></td>
 </tr>
 </table>
 </div>
@@ -221,12 +221,12 @@ All configuration options can be overridden via environment variables using the 
 <td align="center"><b>Settings</b></td>
 </tr>
 <tr>
-<td><img src="web/public/screenshot/mobile-home.png" alt="Mobile Home" width="140"></td>
-<td><img src="web/public/screenshot/mobile-channel.png" alt="Mobile Channel" width="140"></td>
-<td><img src="web/public/screenshot/mobile-group.png" alt="Mobile Group" width="140"></td>
-<td><img src="web/public/screenshot/mobile-price.png" alt="Mobile Price" width="140"></td>
-<td><img src="web/public/screenshot/mobile-log.png" alt="Mobile Logs" width="140"></td>
-<td><img src="web/public/screenshot/mobile-setting.png" alt="Mobile Settings" width="140"></td>
+<td><img src="docs/screenshot/mobile-home.png" alt="Mobile Home" width="140"></td>
+<td><img src="docs/screenshot/mobile-channel.png" alt="Mobile Channel" width="140"></td>
+<td><img src="docs/screenshot/mobile-group.png" alt="Mobile Group" width="140"></td>
+<td><img src="docs/screenshot/mobile-price.png" alt="Mobile Price" width="140"></td>
+<td><img src="docs/screenshot/mobile-log.png" alt="Mobile Logs" width="140"></td>
+<td><img src="docs/screenshot/mobile-setting.png" alt="Mobile Settings" width="140"></td>
 </tr>
 </table>
 </div>

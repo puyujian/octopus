@@ -1,12 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { useChannelList } from '@/api/endpoints/channel';
 import { Card } from './Card';
 import { useSearchStore, useToolbarViewOptionsStore } from '@/components/modules/toolbar';
-import { SiteChannelSection } from '@/components/modules/site-channel';
 import { cn } from '@/lib/utils';
-import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
+import { VirtualizedGrid, type VirtualizedGridHandle } from '@/components/common/VirtualizedGrid';
 import { AnimatePresence, motion } from 'motion/react';
 import {
     isChannelJumpTarget,
@@ -15,26 +15,50 @@ import {
     useJumpStore,
 } from '@/stores/jump';
 import { useChannelTabStore } from './tab-store';
+import { useIsMobile } from '@/hooks/use-mobile';
+
+const SiteChannelSection = lazy(() =>
+    import('@/components/modules/site-channel').then((m) => ({ default: m.SiteChannelSection }))
+);
 
 type ChannelPendingJump = PendingJump & { target: ChannelJumpTarget };
 
 export function Channel() {
-    const { data: channelsData, isLoading, error } = useChannelList();
+    const t = useTranslations('channel');
+    const isMobile = useIsMobile();
+    const activeTab = useChannelTabStore((s) => s.activeTab);
+
+    useEffect(() => {
+        useChannelTabStore.getState().hydrateTab();
+    }, []);
+    const { data: channelsData, isLoading, error } = useChannelList({
+        enabled: activeTab === 'manual',
+    });
     const pendingJump = useJumpStore((state) => state.pending);
     const clearPending = useJumpStore((state) => state.clearPending);
     const pageKey = 'channel' as const;
-    const searchTerm = useSearchStore((s) => s.getSearchTerm(pageKey));
+    const rawSearchTerm = useSearchStore((s) => s.getSearchTerm(pageKey));
+    const searchTerm = useDeferredValue(rawSearchTerm);
     const layout = useToolbarViewOptionsStore((s) => s.getLayout(pageKey));
     const sortField = useToolbarViewOptionsStore((s) => s.getSortField(pageKey));
     const sortOrder = useToolbarViewOptionsStore((s) => s.getSortOrder(pageKey));
     const [highlightedChannelId, setHighlightedChannelId] = useState<number | null>(null);
-    const activeTab = useChannelTabStore((s) => s.activeTab);
+    const gridRef = useRef<VirtualizedGridHandle | null>(null);
     const channelCardRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+    const flashTimerRef = useRef<number | null>(null);
 
     const pendingChannelJump = pendingJump && isChannelJumpTarget(pendingJump.target)
         ? pendingJump as ChannelPendingJump
         : null;
     const targetedChannelId = pendingChannelJump?.target.channelId ?? null;
+
+    useEffect(() => {
+        return () => {
+            if (flashTimerRef.current !== null) {
+                window.clearTimeout(flashTimerRef.current);
+            }
+        };
+    }, []);
 
     const setChannelCardRef = useCallback((channelId: number, node: HTMLDivElement | null) => {
         const refs = channelCardRefs.current;
@@ -46,9 +70,13 @@ export function Channel() {
     }, []);
 
     const flashChannelCard = useCallback((channelId: number) => {
+        if (flashTimerRef.current !== null) {
+            window.clearTimeout(flashTimerRef.current);
+        }
         setHighlightedChannelId(channelId);
-        window.setTimeout(() => {
+        flashTimerRef.current = window.setTimeout(() => {
             setHighlightedChannelId((current) => (current === channelId ? null : current));
+            flashTimerRef.current = null;
         }, 1800);
     }, []);
 
@@ -93,17 +121,50 @@ export function Channel() {
         if (activeTab !== 'manual') return;
 
         const channelId = pendingChannelJump.target.channelId;
-        const node = channelCardRefs.current.get(channelId);
-        if (!node) return;
+        const manualIndex = visibleManualChannels.findIndex((item) => item.raw.id === channelId);
+        const existsInManual = manualIndex >= 0;
+        const existsInTargetedManaged = targetedManagedChannel?.raw.id === channelId;
 
-        const timer = window.setTimeout(() => {
-            node.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            flashChannelCard(channelId);
-            clearPending(pendingChannelJump.requestId);
-        }, 80);
+        if (!existsInManual && !existsInTargetedManaged) {
+            return;
+        }
 
-        return () => window.clearTimeout(timer);
-    }, [pendingChannelJump, clearPending, flashChannelCard, visibleManualChannels.length, targetedManagedChannel, activeTab]);
+        // 首次定位使用 auto，避免动态测量虚拟列表在 smooth 滚动中途停在错误偏移处
+        if (existsInManual) {
+            gridRef.current?.scrollToIndex(manualIndex, { align: 'center', behavior: 'auto' });
+        }
+
+        let cancelled = false;
+        let rafId = 0;
+        let attempts = 0;
+        const MAX_WAIT_FRAMES = 30;
+
+        const tryFocusMountedCard = () => {
+            if (cancelled) return;
+            const node = channelCardRefs.current.get(channelId);
+            if (node) {
+                node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                flashChannelCard(channelId);
+                clearPending(pendingChannelJump.requestId);
+                return;
+            }
+            attempts += 1;
+            if (attempts >= MAX_WAIT_FRAMES) {
+                return;
+            }
+            if (existsInManual && attempts % 5 === 0) {
+                gridRef.current?.scrollToIndex(manualIndex, { align: 'center', behavior: 'auto' });
+            }
+            rafId = window.requestAnimationFrame(tryFocusMountedCard);
+        };
+
+        rafId = window.requestAnimationFrame(tryFocusMountedCard);
+
+        return () => {
+            cancelled = true;
+            window.cancelAnimationFrame(rafId);
+        };
+    }, [pendingChannelJump, clearPending, flashChannelCard, visibleManualChannels, targetedManagedChannel, activeTab]);
 
     const renderChannelCard = useCallback((item: NonNullable<typeof channelsData>[number]) => (
         <div
@@ -117,6 +178,11 @@ export function Channel() {
         </div>
     ), [highlightedChannelId, layout, setChannelCardRef]);
 
+    const getChannelItemKey = useCallback(
+        (item: NonNullable<typeof channelsData>[number]) => `channel-${item.raw.id}`,
+        [],
+    );
+
     const manualColumnCompute = useCallback((width: number) => {
         if (layout === 'list') return 1;
         const MIN_CARD_WIDTH = 320;
@@ -128,9 +194,9 @@ export function Channel() {
     const manualHeader = targetedManagedChannel ? (
         <section className="space-y-3 px-1 pb-4">
             <div>
-                <div className="text-sm font-semibold">定位的托管渠道</div>
+                <div className="text-sm font-semibold">{t('manual.targetedManagedTitle')}</div>
                 <div className="text-xs text-muted-foreground">
-                    这个渠道由站点账号投影生成，默认不会出现在普通渠道列表中。
+                    {t('manual.targetedManagedDescription')}
                 </div>
             </div>
             {renderChannelCard(targetedManagedChannel)}
@@ -145,42 +211,54 @@ export function Channel() {
         </div>
     ) : error ? (
         <div className="rounded-3xl border border-destructive/30 bg-destructive/10 px-4 py-6 text-sm text-destructive">
-            普通渠道加载失败：{error.message}
+            {t('manual.loadFailed', { message: error.message })}
         </div>
     ) : visibleManualChannels.length === 0 && !targetedManagedChannel ? (
         <div className="rounded-3xl border border-border/70 bg-card/70 px-4 py-8 text-center text-sm text-muted-foreground">
-            当前筛选下没有普通渠道
+            {t('manual.empty')}
         </div>
     ) : null;
+
+    const siteChannelFallback = (
+        <div className={cn('grid gap-4', layout === 'list' ? 'grid-cols-1' : 'md:grid-cols-2 lg:grid-cols-3')}>
+            {Array.from({ length: layout === 'list' ? 2 : 3 }).map((_, index) => (
+                <div key={index} className="h-56 animate-pulse rounded-3xl border border-border/70 bg-muted/40" />
+            ))}
+        </div>
+    );
 
     return (
         <div className="flex h-full min-h-0 flex-col">
             <div className="relative flex-1 min-h-0">
-                <AnimatePresence mode="wait" initial={false}>
+                <AnimatePresence mode={isMobile ? 'sync' : 'wait'} initial={false}>
                     <motion.div
                         key={activeTab}
-                        initial={{ opacity: 0, y: 6 }}
+                        initial={isMobile ? false : { opacity: 0, y: 6 }}
                         animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -4 }}
-                        transition={{ duration: 0.18, ease: [0.4, 0, 0.2, 1] }}
+                        exit={isMobile ? { opacity: 1 } : { opacity: 0, y: -4 }}
+                        transition={{ duration: isMobile ? 0 : 0.18, ease: [0.4, 0, 0.2, 1] }}
                         className="absolute inset-0 flex flex-col min-h-0"
                     >
                         {activeTab === 'site' ? (
-                            <SiteChannelSection
-                                searchTerm={searchTerm}
-                                sortField={sortField}
-                                sortOrder={sortOrder}
-                                layout={layout}
-                            />
+                            <Suspense fallback={siteChannelFallback}>
+                                <SiteChannelSection
+                                    searchTerm={searchTerm}
+                                    sortField={sortField}
+                                    sortOrder={sortOrder}
+                                    layout={layout}
+                                />
+                            </Suspense>
                         ) : (
                             <VirtualizedGrid
+                                gridRef={gridRef}
                                 items={visibleManualChannels}
                                 layout={layout}
                                 columns={manualColumnCompute}
-                                estimateItemHeight={216}
+                                estimateItemHeight={isMobile ? 204 : 216}
+                                gap={isMobile ? 12 : 16}
                                 header={manualHeader}
                                 footer={manualFooter}
-                                getItemKey={(item) => `channel-${item.raw.id}`}
+                                getItemKey={getChannelItemKey}
                                 renderItem={renderChannelCard}
                             />
                         )}

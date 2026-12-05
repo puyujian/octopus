@@ -336,8 +336,9 @@ export function useDeleteGroup() {
 export function useGroupAutoGroupConfig() {
     return useQuery({
         queryKey: ['groups', 'auto-group', 'config'],
-        queryFn: async () => apiClient.get<GroupAutoGroupConfig>('/api/v1/group/auto-group/config'),
-        refetchInterval: 30000,
+        queryFn: async ({ signal }) => apiClient.get<GroupAutoGroupConfig>('/api/v1/group/auto-group/config', undefined, { signal }),
+        staleTime: 5 * 60 * 1000,
+        refetchOnWindowFocus: true,
     });
 }
 
@@ -416,9 +417,10 @@ export function useRunGroupAutoGroup() {
 export function useGroupPresetList(groupID: number | undefined) {
     return useQuery({
         queryKey: ['groups', 'presets', groupID],
-        queryFn: async () => apiClient.get<GroupPreset[]>(`/api/v1/group/preset/list/${groupID}`),
+        queryFn: async ({ signal }) => apiClient.get<GroupPreset[]>(`/api/v1/group/preset/list/${groupID}`, undefined, { signal }),
         enabled: typeof groupID === 'number' && groupID > 0,
-        refetchInterval: 30000,
+        staleTime: 5 * 60 * 1000,
+        refetchOnWindowFocus: true,
     });
 }
 

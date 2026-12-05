@@ -50,10 +50,11 @@ export interface LLMChannel {
 export function useModelList() {
     return useQuery({
         queryKey: ['models', 'list'],
-        queryFn: async () => {
-            return apiClient.get<LLMInfo[]>('/api/v1/model/list');
+        queryFn: async ({ signal }) => {
+            return apiClient.get<LLMInfo[]>('/api/v1/model/list', undefined, { signal });
         },
-        refetchInterval: 30000,
+        staleTime: 5 * 60 * 1000,
+        refetchOnWindowFocus: true,
     });
 }
 
@@ -71,10 +72,11 @@ export function useModelList() {
 export function useModelChannelList() {
     return useQuery({
         queryKey: ['models', 'channel'],
-        queryFn: async () => {
-            return apiClient.get<LLMChannel[]>('/api/v1/model/channel');
+        queryFn: async ({ signal }) => {
+            return apiClient.get<LLMChannel[]>('/api/v1/model/channel', undefined, { signal });
         },
-        refetchInterval: 30000,
+        staleTime: 5 * 60 * 1000,
+        refetchOnWindowFocus: true,
     });
 }
 
@@ -211,9 +213,10 @@ export function useRebuildModelPrices() {
 export function useLastUpdateTime() {
     return useQuery({
         queryKey: ['models', 'last-update-time'],
-        queryFn: async () => {
-            return apiClient.get<string>('/api/v1/model/last-update-time');
+        queryFn: async ({ signal }) => {
+            return apiClient.get<string>('/api/v1/model/last-update-time', undefined, { signal });
         },
-        refetchInterval: 30000,
+        staleTime: 5 * 60 * 1000,
+        refetchOnWindowFocus: true,
     });
 }

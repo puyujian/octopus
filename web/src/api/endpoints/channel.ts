@@ -175,11 +175,11 @@ export type ChannelModelSyncResult = {
  * 
  * channels?.forEach(channel => console.log(channel.raw.name));
  */
-export function useChannelList() {
+export function useChannelList(options?: { enabled?: boolean; refetchInterval?: number | false }) {
     return useQuery({
         queryKey: ['channels', 'list'],
-        queryFn: async () => {
-            return apiClient.get<ChannelServer[]>('/api/v1/channel/list');
+        queryFn: async ({ signal }) => {
+            return apiClient.get<ChannelServer[]>('/api/v1/channel/list', undefined, { signal });
         },
         select: (data) => data.map((item) => ({
             raw: ({
@@ -211,7 +211,8 @@ export function useChannelList() {
                 wait_time: formatTime(item.stats.wait_time),
             }
         })) as Array<{ raw: Channel; formatted: StatsMetricsFormatted }>,
-        refetchInterval: 30000,
+        enabled: options?.enabled ?? true,
+        refetchInterval: options?.refetchInterval ?? 30000,
     });
 }
 

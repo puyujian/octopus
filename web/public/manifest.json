@@ -70,7 +70,7 @@
     {
       "name": "渠道管理",
       "short_name": "渠道",
-      "url": "./",
+      "url": "./#channel",
       "icons": [
         {
           "src": "./web-app-manifest-192x192.png",
@@ -82,7 +82,7 @@
     {
       "name": "模型价格管理",
       "short_name": "价格",
-      "url": "./",
+      "url": "./#model",
       "icons": [
         {
           "src": "./web-app-manifest-192x192.png",
@@ -94,7 +94,7 @@
     {
       "name": "分组管理",
       "short_name": "分组",
-      "url": "./",
+      "url": "./#group",
       "icons": [
         {
           "src": "./web-app-manifest-192x192.png",

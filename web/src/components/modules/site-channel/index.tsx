@@ -1,6 +1,6 @@
 'use client';
 
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, lazy, memo, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useTranslations } from 'next-intl';
 import { motion } from 'motion/react';
@@ -39,7 +39,7 @@ import {
 
 dayjs.extend(relativeTime);
 
-import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts';
+const SiteChannelTrendChart = lazy(() => import('./TrendChart'));
 
 const DAYJS_LOCALE_MAP: Record<'zh_hans' | 'zh_hant' | 'en', string> = {
     zh_hans: 'zh-cn',
@@ -62,10 +62,12 @@ import {
     MorphingDialogTrigger,
     MorphingDialogContainer,
     MorphingDialogContent,
+    MorphingDialogClose,
     MorphingDialogTitle,
     MorphingDialogDescription,
     useMorphingDialog,
 } from '@/components/ui/morphing-dialog';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
@@ -371,6 +373,7 @@ function getGroupStatusBadge(group: SiteChannelGroup): { label: string; classNam
 }
 
 function HistorySummary({ model }: { model: SiteModelView }) {
+    const tTrend = useTranslations('siteChannel.trend');
     const summary = summarizeHistory(model.history);
     const buckets = model.history?.buckets ?? [];
     const bucketSpan = model.history?.bucket_span ?? 0;
@@ -387,16 +390,8 @@ function HistorySummary({ model }: { model: SiteModelView }) {
         };
     });
 
-    const formatBucketTime = (time: number) => {
-        const d = dayjs(time * 1000);
-        if (bucketSpan >= 7 * 86400) return d.format('YY-MM-DD');
-        if (bucketSpan >= 86400) return d.format('MM-DD');
-        if (bucketSpan >= 3600) return d.format('MM-DD HH:mm');
-        return d.format('HH:mm');
-    };
-
     return (
-        <div className="w-[24rem] space-y-3 p-4 text-left">
+        <div className="w-[min(24rem,calc(100vw-2rem))] space-y-3 p-4 text-left">
             <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                     <div className="truncate text-sm font-semibold text-foreground">{model.model_name}</div>
@@ -425,92 +420,22 @@ function HistorySummary({ model }: { model: SiteModelView }) {
             </div>
 
             {chartData.length > 0 ? (
-                <div className="rounded-xl border border-border/60 bg-background/70 p-2">
-                    <div className="h-36 w-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <ComposedChart data={chartData} margin={{ top: 8, right: 8, bottom: 4, left: 4 }}>
-                                <defs>
-                                    <linearGradient id="fillSiteChannelBar" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="5%" stopColor="var(--chart-2)" stopOpacity={0.55} />
-                                        <stop offset="95%" stopColor="var(--chart-2)" stopOpacity={0.15} />
-                                    </linearGradient>
-                                </defs>
-                                <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-border/50" />
-                                <XAxis
-                                    dataKey="time"
-                                    tickFormatter={formatBucketTime}
-                                    tick={{ fontSize: 10 }}
-                                    tickLine={false}
-                                    axisLine={false}
-                                    minTickGap={24}
-                                />
-                                <YAxis
-                                    yAxisId="rate"
-                                    domain={[0, 100]}
-                                    tick={{ fontSize: 10 }}
-                                    tickFormatter={(v) => `${v}%`}
-                                    tickLine={false}
-                                    axisLine={false}
-                                    width={32}
-                                />
-                                <YAxis
-                                    yAxisId="count"
-                                    orientation="right"
-                                    tick={{ fontSize: 10 }}
-                                    tickLine={false}
-                                    axisLine={false}
-                                    width={24}
-                                    allowDecimals={false}
-                                />
-                                <Legend
-                                    iconType="circle"
-                                    iconSize={7}
-                                    height={14}
-                                    wrapperStyle={{ fontSize: 10, paddingTop: 2, lineHeight: '14px' }}
-                                />
-                                <RechartsTooltip
-                                    cursor={{ fill: 'var(--muted)', fillOpacity: 0.4 }}
-                                    content={({ active, payload }) => {
-                                        if (!active || !payload || payload.length === 0) return null;
-                                        const point = payload[0].payload as typeof chartData[number];
-                                        return (
-                                            <div className="rounded-lg border border-border/70 bg-popover/95 px-3 py-2 text-[11px] shadow-md backdrop-blur">
-                                                <div className="font-medium text-foreground">{formatBucketTime(point.time)}</div>
-                                                <div className="mt-1 flex items-center gap-3 text-muted-foreground">
-                                                    <span className="text-emerald-600 dark:text-emerald-300">成功 {point.success}</span>
-                                                    <span className="text-destructive">失败 {point.failure}</span>
-                                                </div>
-                                                <div className="text-muted-foreground">
-                                                    成功率 {point.successRate === null ? '—' : `${point.successRate}%`}
-                                                </div>
-                                            </div>
-                                        );
-                                    }}
-                                />
-                                <Bar
-                                    yAxisId="count"
-                                    dataKey="total"
-                                    name="请求数"
-                                    fill="url(#fillSiteChannelBar)"
-                                    radius={[2, 2, 0, 0]}
-                                    isAnimationActive={false}
-                                />
-                                <Line
-                                    yAxisId="rate"
-                                    type="monotone"
-                                    dataKey="successRate"
-                                    name="成功率"
-                                    stroke="var(--chart-1)"
-                                    strokeWidth={2}
-                                    dot={{ r: 2, fill: 'var(--chart-1)', stroke: 'var(--chart-1)' }}
-                                    activeDot={{ r: 3 }}
-                                    connectNulls
-                                    isAnimationActive={false}
-                                />
-                            </ComposedChart>
-                        </ResponsiveContainer>
-                    </div>
-                </div>
+                <Suspense
+                    fallback={
+                        <div className="h-40 w-full animate-pulse rounded-xl border border-border/60 bg-muted/40" />
+                    }
+                >
+                    <SiteChannelTrendChart
+                        data={chartData}
+                        bucketSpan={bucketSpan}
+                        labels={{
+                            requests: tTrend('requests'),
+                            successRate: tTrend('successRate'),
+                            success: tTrend('success'),
+                            failure: tTrend('failure'),
+                        }}
+                    />
+                </Suspense>
             ) : (
                 <div className="rounded-xl border border-dashed border-border/70 bg-background/50 px-3 py-4 text-center text-xs text-muted-foreground">
                     暂无请求历史
@@ -567,6 +492,8 @@ function MoveRoutePopover({
                 <button
                     type="button"
                     disabled={disabled}
+                    aria-label="移动端点格式"
+                    title="移动端点格式"
                     className={cn(
                         'rounded-lg p-1 text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50',
                         buttonClassName,
@@ -575,7 +502,7 @@ function MoveRoutePopover({
                     <MoreHorizontal className="size-4" />
                 </button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-56 rounded-2xl border border-border/70 bg-card p-2 shadow-xl">
+            <PopoverContent align="end" className="w-56 max-w-[calc(100vw-1rem)] rounded-2xl border border-border/70 bg-card p-2 shadow-xl">
                 <div className="space-y-2">
                     <div className="px-2 pt-1 text-xs font-medium text-muted-foreground">移动至...</div>
                     <div className="grid gap-1">
@@ -608,6 +535,33 @@ function MoveRoutePopover({
 
 type SiteChannelTableHandle = { scrollToModelKey: (key: string) => void };
 
+type SiteChannelModelListProps = {
+    models: SiteModelView[];
+    resetKey: string;
+    allVisibleSelected: boolean;
+    pendingModelKeys: Set<string>;
+    selectedModelKeys: Set<string>;
+    compactMode: boolean;
+    tableSort: SiteChannelTableSort;
+    highlightedModelKey: string | null;
+    onToggleModelSelection: (modelKey: string, checked: boolean) => void;
+    onToggleAllVisible: (checked: boolean) => void;
+    onSortChange: (field: SiteChannelTableSortField) => void;
+    onMoveModel: (model: SiteModelView, routeType: SiteModelRouteType) => void;
+    onToggleDisabled: (model: SiteModelView) => void;
+    onDeleteManualModel: (model: SiteModelView) => void;
+    onNavigateToChannel: (channelId: number) => void;
+    healthByTarget: Map<string, ChannelModelHealth>;
+    onProbeModel: (model: SiteModelView) => void;
+};
+
+const MOBILE_SORT_OPTIONS: ReadonlyArray<{ field: SiteChannelTableSortField; label: string }> = [
+    { field: 'model_name', label: '模型名' },
+    { field: 'group_name', label: '分组' },
+    { field: 'route_type', label: '端点' },
+    { field: 'last_request_at', label: '最近请求' },
+];
+
 // 10 columns: checkbox / 模型 / 分组 / 端点格式 / 来源 / Key / 状态 / 最近请求 / 渠道 / 操作.
 // Shared by the sticky header row and every body row so columns stay aligned, and
 // the explicit widths drive horizontal scroll inside the min-w-[74rem] block.
@@ -621,28 +575,304 @@ const measureRowHeight = (element: Element) =>
         ? element.offsetHeight
         : element.getBoundingClientRect().height;
 
-const SiteChannelTableView = forwardRef<
-    SiteChannelTableHandle,
-    {
-        models: SiteModelView[];
-        resetKey: string;
-        allVisibleSelected: boolean;
-        pendingModelKeys: Set<string>;
-        selectedModelKeys: Set<string>;
-        compactMode: boolean;
-        tableSort: SiteChannelTableSort;
-        highlightedModelKey: string | null;
-        onToggleModelSelection: (modelKey: string, checked: boolean) => void;
-        onToggleAllVisible: (checked: boolean) => void;
-        onSortChange: (field: SiteChannelTableSortField) => void;
-        onMoveModel: (model: SiteModelView, routeType: SiteModelRouteType) => void;
-        onToggleDisabled: (model: SiteModelView) => void;
-        onDeleteManualModel: (model: SiteModelView) => void;
-        onNavigateToChannel: (channelId: number) => void;
-        healthByTarget: Map<string, ChannelModelHealth>;
-        onProbeModel: (model: SiteModelView) => void;
-    }
->(function SiteChannelTableView({
+const SiteChannelMobileModelList = forwardRef<SiteChannelTableHandle, SiteChannelModelListProps>(
+    function SiteChannelMobileModelList({
+        models,
+        resetKey,
+        allVisibleSelected,
+        pendingModelKeys,
+        selectedModelKeys,
+        compactMode,
+        tableSort,
+        highlightedModelKey,
+        onToggleModelSelection,
+        onToggleAllVisible,
+        onSortChange,
+        onMoveModel,
+        onToggleDisabled,
+        onDeleteManualModel,
+        onNavigateToChannel,
+        healthByTarget,
+        onProbeModel,
+    }, ref) {
+        'use no memo';
+
+        const scrollRef = useRef<HTMLDivElement | null>(null);
+
+        // eslint-disable-next-line react-hooks/incompatible-library
+        const rowVirtualizer = useVirtualizer({
+            count: models.length,
+            getScrollElement: () => scrollRef.current,
+            getItemKey: (index) => makeModelKey(models[index].group_key, models[index].model_name),
+            estimateSize: () => (compactMode ? 124 : 156),
+            measureElement: measureRowHeight,
+            overscan: 6,
+        });
+
+        useImperativeHandle(ref, () => ({
+            scrollToModelKey: (key: string) => {
+                const index = models.findIndex(
+                    (model) => makeModelKey(model.group_key, model.model_name) === key,
+                );
+                if (index >= 0) {
+                    rowVirtualizer.scrollToIndex(index, { align: 'center' });
+                }
+            },
+        }), [models, rowVirtualizer]);
+
+        useEffect(() => {
+            rowVirtualizer.scrollToIndex(0);
+        }, [resetKey, rowVirtualizer]);
+
+        useEffect(() => {
+            rowVirtualizer.measure();
+        }, [compactMode, rowVirtualizer]);
+
+        return (
+            <div className="flex h-full min-h-0 flex-col">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-card px-3 py-2">
+                    <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                        <SelectionCheckbox
+                            checked={allVisibleSelected}
+                            disabled={models.length === 0}
+                            ariaLabel="选择当前可见模型"
+                            onCheckedChange={onToggleAllVisible}
+                        />
+                        <span className="tabular-nums">{models.length} 模型</span>
+                    </label>
+                    <div className="flex items-center gap-1 overflow-x-auto">
+                        {MOBILE_SORT_OPTIONS.map((option) => {
+                            const active = tableSort.field === option.field;
+                            return (
+                                <button
+                                    key={option.field}
+                                    type="button"
+                                    onClick={() => onSortChange(option.field)}
+                                    className={cn(
+                                        'inline-flex shrink-0 items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors',
+                                        active
+                                            ? 'bg-primary/10 text-primary'
+                                            : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                                    )}
+                                >
+                                    <span>{option.label}</span>
+                                    {active ? (
+                                        <span className="text-[10px]">{tableSort.order === 'asc' ? '↑' : '↓'}</span>
+                                    ) : null}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+
+                <div
+                    ref={scrollRef}
+                    className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain touch-pan-y px-2.5 py-2 [-webkit-overflow-scrolling:touch]"
+                >
+                    <div className="relative w-full" style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
+                        {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                            const model = models[virtualRow.index];
+                            const modelKey = makeModelKey(model.group_key, model.model_name);
+                            const { Avatar: ModelAvatar } = getModelIcon(model.model_name);
+                            const isPending = pendingModelKeys.has(modelKey);
+                            const isSelected = selectedModelKeys.has(modelKey);
+                            const historyCount = getModelHistoryCount(model);
+                            const modelHealth = model.projected_channel_id
+                                ? healthByTarget.get(makeChannelModelKey(model.projected_channel_id, model.model_name))
+                                : undefined;
+
+                            return (
+                                <div
+                                    key={modelKey}
+                                    data-index={virtualRow.index}
+                                    ref={rowVirtualizer.measureElement}
+                                    className="absolute left-0 top-0 w-full pb-2"
+                                    style={{
+                                        transform: `translateY(${virtualRow.start}px)`,
+                                        contain: 'layout style',
+                                    }}
+                                >
+                                    <article
+                                        data-state={isSelected ? 'selected' : undefined}
+                                        className={cn(
+                                            'rounded-2xl border border-border/70 bg-background/85 text-left transition-colors',
+                                            compactMode ? 'p-2.5 space-y-1.5' : 'p-3 space-y-2',
+                                            isSelected && 'border-primary/40 bg-primary/5',
+                                            model.disabled && 'opacity-65',
+                                            isPending && 'opacity-70',
+                                            highlightedModelKey === modelKey && 'ring-2 ring-primary/40 ring-inset',
+                                        )}
+                                    >
+                                        <div className="flex items-start gap-2">
+                                            <div className="pt-0.5">
+                                                <SelectionCheckbox
+                                                    checked={isSelected}
+                                                    disabled={isPending}
+                                                    ariaLabel={`选择模型 ${model.model_name}`}
+                                                    onCheckedChange={(checked) => onToggleModelSelection(modelKey, checked)}
+                                                />
+                                            </div>
+                                            <div className="pt-0.5 shrink-0">
+                                                <ModelAvatar size={18} />
+                                            </div>
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                                                        {model.model_name}
+                                                    </span>
+                                                    {model.disabled ? (
+                                                        <Badge variant="outline" className="h-5 shrink-0 px-1.5 text-[10px] border-destructive/30 bg-destructive/10 text-destructive">
+                                                            已禁用
+                                                        </Badge>
+                                                    ) : (
+                                                        <Badge variant="outline" className="h-5 shrink-0 px-1.5 text-[10px] border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                                                            已启用
+                                                        </Badge>
+                                                    )}
+                                                </div>
+                                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+                                                    <span className="truncate max-w-[11rem]">{model.group_name || model.group_key}</span>
+                                                    <span className="tabular-nums">Key {model.enabled_key_count}/{model.key_count}</span>
+                                                    {!model.has_keys ? (
+                                                        <span className="text-amber-700 dark:text-amber-300">缺少 Key</span>
+                                                    ) : null}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <Badge variant="outline" className={cn('h-5 px-1.5 text-[10px]', getRouteTypeTone(model.route_type))}>
+                                                {routeTypeLabel(model.route_type)}
+                                            </Badge>
+                                            <Badge variant="outline" className={cn('h-5 px-1.5 text-[10px]', getRouteSourceTone(model.route_source))}>
+                                                {routeSourceLabel(model.route_source)}
+                                            </Badge>
+                                            {model.source === 'manual' ? (
+                                                <Badge variant="outline" className="h-5 px-1.5 text-[10px] border-primary/30 bg-primary/10 text-primary">
+                                                    自定义
+                                                </Badge>
+                                            ) : null}
+                                            {!isSupportedRouteType(model.route_type) ? (
+                                                <Badge
+                                                    variant="outline"
+                                                    className="h-5 px-1.5 text-[10px] border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                                    title={getUnknownRouteReason(model) ?? undefined}
+                                                >
+                                                    待人工指定
+                                                </Badge>
+                                            ) : null}
+                                            {isSupportedRouteType(model.route_type) && model.route_metadata?.route_guessed ? (
+                                                <Badge
+                                                    variant="outline"
+                                                    className="h-5 px-1.5 text-[10px] border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                                                    title={getGuessedRouteReason(model) ?? undefined}
+                                                >
+                                                    名称猜测
+                                                </Badge>
+                                            ) : null}
+                                            {modelNeedsAttention(model) ? (
+                                                <Badge variant="outline" className="h-5 px-1.5 text-[10px] border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                                                    待处理
+                                                </Badge>
+                                            ) : null}
+                                            {model.projected_channel_id ? <ChannelModelHealthBadge health={modelHealth} /> : null}
+                                        </div>
+
+                                        <div className="flex items-center justify-between gap-2 border-t border-border/50 pt-1.5">
+                                            <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
+                                                <span className="truncate">
+                                                    {formatHistoryTime(getModelLastRequestAt(model))} · {historyCount} 次
+                                                </span>
+                                                {model.projected_channel_id ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => onNavigateToChannel(model.projected_channel_id!)}
+                                                        className="inline-flex shrink-0 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-foreground transition hover:border-primary/30 hover:bg-primary/5"
+                                                    >
+                                                        #{model.projected_channel_id}
+                                                    </button>
+                                                ) : null}
+                                            </div>
+
+                                            <div className="flex shrink-0 items-center gap-0.5">
+                                                {model.projected_channel_id ? (
+                                                    <button
+                                                        type="button"
+                                                        aria-label="模型测活"
+                                                        onClick={() => onProbeModel(model)}
+                                                        disabled={isPending || model.disabled}
+                                                        className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-40"
+                                                        title="模型测活"
+                                                    >
+                                                        <Activity className="size-4" />
+                                                    </button>
+                                                ) : null}
+                                                <MoveRoutePopover
+                                                    currentRouteType={model.route_type}
+                                                    disabled={isPending || model.disabled}
+                                                    buttonClassName="p-1.5"
+                                                    onMove={(routeType) => onMoveModel(model, routeType)}
+                                                />
+                                                <Popover>
+                                                    <PopoverTrigger asChild>
+                                                        <button
+                                                            type="button"
+                                                            aria-label="查看请求历史"
+                                                            title="查看请求历史"
+                                                            className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                                                        >
+                                                            <History className="size-4" />
+                                                        </button>
+                                                    </PopoverTrigger>
+                                                    <PopoverContent
+                                                        side="top"
+                                                        align="end"
+                                                        className="w-auto max-w-[calc(100vw-1rem)] rounded-2xl border border-border/70 bg-card p-0 shadow-xl"
+                                                    >
+                                                        <HistorySummary model={model} />
+                                                    </PopoverContent>
+                                                </Popover>
+                                                {model.source === 'manual' ? (
+                                                    <button
+                                                        type="button"
+                                                        aria-label="删除自定义模型"
+                                                        onClick={() => onDeleteManualModel(model)}
+                                                        disabled={isPending}
+                                                        className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+                                                        title="删除自定义模型"
+                                                    >
+                                                        <Trash2 className="size-4" />
+                                                    </button>
+                                                ) : null}
+                                                <button
+                                                    type="button"
+                                                    aria-label={model.disabled ? '启用模型' : '禁用模型'}
+                                                    title={model.disabled ? '启用模型' : '禁用模型'}
+                                                    onClick={() => onToggleDisabled(model)}
+                                                    disabled={isPending}
+                                                    className={cn(
+                                                        'rounded-lg p-1.5 transition',
+                                                        model.disabled
+                                                            ? 'text-destructive hover:bg-destructive/10'
+                                                            : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                                                    )}
+                                                >
+                                                    <CircleOff className="size-4" />
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </article>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            </div>
+        );
+    },
+);
+
+const SiteChannelTableView = forwardRef<SiteChannelTableHandle, SiteChannelModelListProps>(function SiteChannelTableView({
     models,
     resetKey,
     allVisibleSelected,
@@ -760,7 +990,7 @@ const SiteChannelTableView = forwardRef<
                                 role="row"
                                 data-state={isSelected ? 'selected' : undefined}
                                 className={cn(
-                                    'absolute left-0 grid w-full items-center gap-2 border-b border-border/60 px-4',
+                                    'absolute left-0 top-0 grid w-full items-center gap-2 border-b border-border/60 px-4',
                                     cellPaddingClass,
                                     isSelected && 'bg-muted/40',
                                     model.disabled && 'opacity-60',
@@ -768,7 +998,8 @@ const SiteChannelTableView = forwardRef<
                                     highlightedModelKey === modelKey && 'ring-2 ring-primary/35 ring-inset',
                                 )}
                                 style={{
-                                    top: `${virtualRow.start}px`,
+                                    transform: `translateY(${virtualRow.start}px)`,
+                                    contain: 'layout style',
                                     gridTemplateColumns: SITE_CHANNEL_GRID_TEMPLATE,
                                 }}
                             >
@@ -969,6 +1200,7 @@ function SiteAccountPanel({
     onNavigateToChannel: (channelId: number) => void;
 }) {
     const t = useTranslations();
+    const isMobile = useIsMobile();
     const locale = useSettingStore((state) => state.locale);
     const [activeFilter, setActiveFilter] = useState<SiteChannelGroupFilter>(SITE_GROUP_FILTER_ALL);
     const [pendingRouteOverrides, setPendingRouteOverrides] = useState<Record<string, SiteModelRouteType>>({});
@@ -1104,6 +1336,10 @@ function SiteAccountPanel({
     const selectedModels = useMemo(
         () => Array.from(selectedModelKeys).map((key) => visibleModelMap.get(key)).filter((model): model is SiteModelView => !!model),
         [selectedModelKeys, visibleModelMap],
+    );
+    const visibleSelectedModelKeys = useMemo(
+        () => new Set(selectedModels.map((model) => makeModelKey(model.group_key, model.model_name))),
+        [selectedModels],
     );
     const hasPendingChanges = pendingModelKeys.size > 0 || routeMutation.isPending || disabledMutation.isPending || advancedMutation.isPending || addManualModelsMutation.isPending || deleteManualModelMutation.isPending;
 
@@ -1558,6 +1794,7 @@ function SiteAccountPanel({
             : QUICK_FILTER_OPTIONS.map((item) => item.key).filter((key) => key === filter || panelPreferences.quickFilters.includes(key));
 
         setQuickFilters(panelKey, next);
+        setSelectedModelKeys(new Set());
     };
 
     const handleSortChange = (field: SiteChannelTableSortField) => {
@@ -1594,10 +1831,12 @@ function SiteAccountPanel({
 
     const handleGroupFilterChange = useCallback((value: string) => {
         setActiveFilter(value === SITE_GROUP_FILTER_ALL_VALUE ? SITE_GROUP_FILTER_ALL : createGroupFilter(value));
+        setSelectedModelKeys(new Set());
     }, []);
 
     const handleClearQuickFilters = useCallback(() => {
         setQuickFilters(panelKey, []);
+        setSelectedModelKeys(new Set());
     }, [panelKey, setQuickFilters]);
 
     const handleFocusAttention = useCallback(() => {
@@ -1606,6 +1845,7 @@ function SiteAccountPanel({
             .map((item) => item.key)
             .filter((key) => key === 'attention' || panelPreferences.quickFilters.includes(key));
         setQuickFilters(panelKey, next);
+        setSelectedModelKeys(new Set());
     }, [panelKey, panelPreferences.quickFilters, setQuickFilters]);
 
     return (
@@ -1641,11 +1881,15 @@ function SiteAccountPanel({
                                                 aria-hidden
                                             />
                                             {isActive && (
-                                                <motion.span
-                                                    layoutId="site-account-tab-underline"
-                                                    className="absolute -bottom-px left-0 right-0 h-0.5 rounded-full bg-primary"
-                                                    transition={{ type: 'spring', stiffness: 320, damping: 30, mass: 0.8 }}
-                                                />
+                                                isMobile ? (
+                                                    <span className="absolute -bottom-px left-0 right-0 h-0.5 rounded-full bg-primary" />
+                                                ) : (
+                                                    <motion.span
+                                                        layoutId="site-account-tab-underline"
+                                                        className="absolute -bottom-px left-0 right-0 h-0.5 rounded-full bg-primary"
+                                                        transition={{ type: 'spring', stiffness: 320, damping: 30, mass: 0.8 }}
+                                                    />
+                                                )
                                             )}
                                         </button>
                                     );
@@ -1720,9 +1964,12 @@ function SiteAccountPanel({
                             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                             <Input
                                 value={modelSearchTerm}
-                                onChange={(event) => setModelSearchTerm(event.target.value)}
+                                onChange={(event) => {
+                                    setModelSearchTerm(event.target.value);
+                                    setSelectedModelKeys(new Set());
+                                }}
                                 placeholder="搜索模型名称、分组..."
-                                className="h-8 rounded-2xl pl-9"
+                                className="h-8 rounded-2xl pl-9 text-base md:text-sm"
                             />
                         </div>
                     </div>
@@ -1785,7 +2032,7 @@ function SiteAccountPanel({
                                     {activeQuickFilterCount > 0 ? `筛选(${activeQuickFilterCount})` : '筛选'}
                                 </Button>
                             </PopoverTrigger>
-                            <PopoverContent align="end" className="w-60 rounded-2xl border border-border/70 bg-card p-3 shadow-xl">
+                            <PopoverContent align="end" className="w-60 max-w-[calc(100vw-1rem)] rounded-2xl border border-border/70 bg-card p-3 shadow-xl">
                                 <div className="space-y-3">
                                     <div className="text-xs font-medium text-muted-foreground">快速筛选</div>
                                     <div className="grid gap-2">
@@ -1843,7 +2090,7 @@ function SiteAccountPanel({
                                     更多
                                 </Button>
                             </PopoverTrigger>
-                            <PopoverContent align="end" className="w-64 rounded-2xl border border-border/70 bg-card p-2 shadow-xl">
+                            <PopoverContent align="end" className="w-64 max-w-[calc(100vw-1rem)] rounded-2xl border border-border/70 bg-card p-2 shadow-xl">
                                 <div className="space-y-1">
                                     <button
                                         type="button"
@@ -1885,7 +2132,7 @@ function SiteAccountPanel({
                                         待建 Key {pendingKeyGroups.length} 组
                                     </button>
                                 </PopoverTrigger>
-                                <PopoverContent align="start" className="w-72 rounded-2xl border border-amber-500/30 bg-card p-3 shadow-xl">
+                                <PopoverContent align="start" className="w-72 max-w-[calc(100vw-1rem)] rounded-2xl border border-amber-500/30 bg-card p-3 shadow-xl">
                                     <div className="space-y-2">
                                         <Button
                                             type="button"
@@ -1943,7 +2190,7 @@ function SiteAccountPanel({
                                         投影 Key {projectedGroups.length} 组
                                     </button>
                                 </PopoverTrigger>
-                                <PopoverContent align="start" className="w-72 rounded-2xl border border-border/70 bg-card p-3 shadow-xl">
+                                <PopoverContent align="start" className="w-72 max-w-[calc(100vw-1rem)] rounded-2xl border border-border/70 bg-card p-3 shadow-xl">
                                     <div className="space-y-2">
                                         <div className="text-xs font-medium text-muted-foreground">投影渠道 Key 管理</div>
                                         <div className="flex flex-wrap gap-2">
@@ -2286,15 +2533,15 @@ function SiteAccountPanel({
             </Dialog>
 
             <Dialog open={!!editingProjectedGroup} onOpenChange={(open) => !open && handleCloseProjectedKeys()}>
-                <DialogContent className="flex h-[min(85vh,42rem)] max-w-3xl flex-col overflow-hidden rounded-3xl border-border/70 p-0 sm:max-w-3xl">
-                    <DialogHeader className="shrink-0 border-b border-border/60 px-6 py-4">
+                <DialogContent className="flex h-[90dvh] w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-2xl border-border/70 p-0 sm:h-[min(85vh,42rem)] sm:w-full sm:max-w-3xl sm:rounded-3xl">
+                    <DialogHeader className="shrink-0 border-b border-border/60 px-4 py-3 sm:px-6 sm:py-4">
                         <DialogTitle className="text-lg font-semibold">管理站点 Key</DialogTitle>
                         <DialogDescription>
                             分组 {editingProjectedGroup?.group_name || editingProjectedGroup?.group_key || '-'} 的站点 Key 真源会在保存后更新，并重新投影到所有托管渠道。
                         </DialogDescription>
                     </DialogHeader>
 
-                    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden px-6 py-4">
+                    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden px-4 py-3 sm:px-6 sm:py-4">
                         <div className="rounded-2xl border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground shrink-0">
                             投影渠道：{editingProjectedGroup?.projected_channel_ids.join(', ') || '-'}
                         </div>
@@ -2421,31 +2668,54 @@ function SiteAccountPanel({
             </Dialog>
 
             {visibleModels.length === 0 ? (
-                <div className="flex min-h-[18rem] flex-1 items-center justify-center rounded-3xl border border-dashed border-border/70 bg-muted/20 px-6 text-center text-sm text-muted-foreground">
+                <div className="flex min-h-[14rem] sm:min-h-[18rem] flex-1 items-center justify-center rounded-2xl sm:rounded-3xl border border-dashed border-border/70 bg-muted/20 px-6 text-center text-sm text-muted-foreground">
                     当前筛选和搜索条件下没有匹配模型
                 </div>
             ) : (
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl border border-border/70 bg-card/70">
-                    <SiteChannelTableView
-                        ref={tableHandleRef}
-                        models={visibleModels}
-                        resetKey={modelsScopeKey}
-                        allVisibleSelected={allVisibleSelected}
-                        pendingModelKeys={pendingModelKeys}
-                        selectedModelKeys={selectedModelKeys}
-                        compactMode={panelPreferences.compactMode}
-                        tableSort={panelPreferences.tableSort}
-                        highlightedModelKey={highlightedModelKey}
-                        onToggleModelSelection={handleToggleModelSelection}
-                        onToggleAllVisible={handleToggleAllVisible}
-                        onSortChange={handleSortChange}
-                        onMoveModel={(model, nextRouteType) => applyRouteChange([model], nextRouteType)}
-                        onToggleDisabled={handleToggleDisabled}
-                        onDeleteManualModel={handleDeleteManualModel}
-                        onNavigateToChannel={onNavigateToChannel}
-                        healthByTarget={healthByTarget}
-                        onProbeModel={handleProbeModel}
-                    />
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl sm:rounded-3xl border border-border/70 bg-card/70">
+                    {isMobile ? (
+                        <SiteChannelMobileModelList
+                            ref={tableHandleRef}
+                            models={visibleModels}
+                            resetKey={modelsScopeKey}
+                            allVisibleSelected={allVisibleSelected}
+                            pendingModelKeys={pendingModelKeys}
+                            selectedModelKeys={visibleSelectedModelKeys}
+                            compactMode={panelPreferences.compactMode}
+                            tableSort={panelPreferences.tableSort}
+                            highlightedModelKey={highlightedModelKey}
+                            onToggleModelSelection={handleToggleModelSelection}
+                            onToggleAllVisible={handleToggleAllVisible}
+                            onSortChange={handleSortChange}
+                            onMoveModel={(model, nextRouteType) => applyRouteChange([model], nextRouteType)}
+                            onToggleDisabled={handleToggleDisabled}
+                            onDeleteManualModel={handleDeleteManualModel}
+                            onNavigateToChannel={onNavigateToChannel}
+                            healthByTarget={healthByTarget}
+                            onProbeModel={handleProbeModel}
+                        />
+                    ) : (
+                        <SiteChannelTableView
+                            ref={tableHandleRef}
+                            models={visibleModels}
+                            resetKey={modelsScopeKey}
+                            allVisibleSelected={allVisibleSelected}
+                            pendingModelKeys={pendingModelKeys}
+                            selectedModelKeys={visibleSelectedModelKeys}
+                            compactMode={panelPreferences.compactMode}
+                            tableSort={panelPreferences.tableSort}
+                            highlightedModelKey={highlightedModelKey}
+                            onToggleModelSelection={handleToggleModelSelection}
+                            onToggleAllVisible={handleToggleAllVisible}
+                            onSortChange={handleSortChange}
+                            onMoveModel={(model, nextRouteType) => applyRouteChange([model], nextRouteType)}
+                            onToggleDisabled={handleToggleDisabled}
+                            onDeleteManualModel={handleDeleteManualModel}
+                            onNavigateToChannel={onNavigateToChannel}
+                            healthByTarget={healthByTarget}
+                            onProbeModel={handleProbeModel}
+                        />
+                    )}
                 </div>
             )}
         </div>
@@ -2555,21 +2825,21 @@ function SiteChannelDialog({
     }, [jumpRequest, card.site_id, activeAccountId, onJumpHandled]);
 
     return (
-        <div className="flex h-[88vh] flex-col overflow-hidden">
-            <header className="flex flex-none items-center gap-2 border-b border-border/70 px-5 py-3 text-left sm:px-6">
+        <div className="flex h-full flex-col overflow-hidden md:h-[88vh]">
+            <header className="flex flex-none items-center gap-2 border-b border-border/70 px-3.5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2.5 text-left sm:px-6 md:py-3">
                 <MorphingDialogDescription className="sr-only">
                     站点渠道管理面板
                 </MorphingDialogDescription>
 
-                <MorphingDialogTitle className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-lg font-semibold sm:text-xl">
+                <MorphingDialogTitle className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:gap-2 text-base font-semibold sm:text-xl">
                     <span className="truncate">{card.site_name}</span>
-                    <Badge variant="outline" className="h-6 px-2 text-[11px]">
+                    <Badge variant="outline" className="h-5 sm:h-6 px-1.5 sm:px-2 text-[10px] sm:text-[11px]">
                         {platformLabel(card.platform)}
                     </Badge>
                     <Badge
                         variant="outline"
                         className={cn(
-                            'h-6 px-2 text-[11px]',
+                            'h-5 sm:h-6 px-1.5 sm:px-2 text-[10px] sm:text-[11px]',
                             card.enabled
                                 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                                 : 'border-destructive/30 bg-destructive/10 text-destructive',
@@ -2579,7 +2849,7 @@ function SiteChannelDialog({
                     </Badge>
                     {resolvedAccount && card.accounts.length <= 1 ? (
                         <>
-                            <span className="text-sm font-normal text-muted-foreground">
+                            <span className="hidden sm:inline text-sm font-normal text-muted-foreground">
                                 · {resolvedAccount.account_name}
                             </span>
                             <button
@@ -2592,7 +2862,7 @@ function SiteChannelDialog({
                                 }
                                 disabled={enableSiteAccount.isPending}
                                 className={cn(
-                                    'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition hover:opacity-80',
+                                    'inline-flex h-5 sm:h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-[10px] sm:text-[11px] font-medium transition hover:opacity-80',
                                     resolvedAccount.enabled
                                         ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                                         : 'border-destructive/30 bg-destructive/10 text-destructive',
@@ -2634,7 +2904,7 @@ function SiteChannelDialog({
                             type="button"
                             variant="outline"
                             size="icon"
-                            className="size-8 rounded-xl"
+                            className="hidden sm:inline-flex size-8 rounded-xl"
                             onClick={() => closeAndNavigate(() => onNavigateToSiteAccount(resolvedAccount.account_id))}
                             aria-label="站点页账号"
                             title="站点页账号"
@@ -2642,10 +2912,13 @@ function SiteChannelDialog({
                             <Waypoints className="size-4" />
                         </Button>
                     ) : null}
+                    <MorphingDialogClose
+                        className="relative right-0 top-0 grid size-8 shrink-0 place-items-center rounded-xl border border-border/70 bg-background/80 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                    />
                 </div>
             </header>
 
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-5 py-3 sm:px-6">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 md:py-3">
                 {resolvedAccount ? (
                     panelReady ? (
                         <SiteAccountPanel
@@ -2783,7 +3056,7 @@ function SiteCardImpl({
                             </div>
                         </header>
 
-                        <dl className={cn('grid gap-2', layout === 'list' ? 'grid-cols-5' : 'grid-cols-2')}>
+                        <dl className={cn('grid gap-2', layout === 'list' ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5' : 'grid-cols-2')}>
                             {layout === 'list' ? (
                                 <div className="rounded-2xl border border-border/70 bg-background/80 p-2">
                                     <dt className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
@@ -2862,7 +3135,7 @@ function SiteCardImpl({
             </div>
 
             <MorphingDialogContainer>
-                <MorphingDialogContent className="max-w-[min(96vw,92rem)] w-[min(96vw,92rem)] overflow-hidden rounded-[2rem] bg-background max-h-[90vh]">
+                <MorphingDialogContent className="h-[100dvh] max-h-none w-screen max-w-none overflow-hidden rounded-none bg-background md:h-auto md:max-h-[90vh] md:w-[min(96vw,92rem)] md:max-w-[min(96vw,92rem)] md:rounded-[2rem]">
                     <SiteChannelDialog
                         card={card}
                         jumpRequest={jumpRequest?.target.siteId === card.site_id ? jumpRequest : null}
@@ -3057,6 +3330,8 @@ export function SiteChannelSection({
     ) : null;
 }
 
+const getSiteChannelCardKey = (card: SiteChannelCard) => `site-channel-${card.site_id}`;
+
 function SiteChannelGrid({
     cards,
     layout,
@@ -3074,6 +3349,8 @@ function SiteChannelGrid({
     clearPending: (requestId?: number) => void;
     requestJump: (target: JumpTarget) => void;
 }) {
+    const isMobile = useIsMobile();
+
     const columnCompute = useCallback((width: number) => {
         if (layout === 'list') return 1;
         const MIN_CARD_WIDTH = 320;
@@ -3100,8 +3377,9 @@ function SiteChannelGrid({
             items={cards}
             layout={layout}
             columns={columnCompute}
-            estimateItemHeight={240}
-            getItemKey={(card) => `site-channel-${card.site_id}`}
+            estimateItemHeight={isMobile ? 228 : 240}
+            gap={isMobile ? 12 : 16}
+            getItemKey={getSiteChannelCardKey}
             renderItem={renderCard}
         />
     );

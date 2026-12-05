@@ -4,6 +4,9 @@ import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
 const createNextConfig = (phase: string): NextConfig => ({
   reactCompiler: true,
   output: "export",
+  experimental: {
+    optimizePackageImports: ["@lobehub/icons"],
+  },
   turbopack: {
     root: process.cwd(),
   },

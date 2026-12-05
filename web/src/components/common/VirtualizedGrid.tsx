@@ -1,9 +1,12 @@
 'use client';
 
 import {
+    memo,
     type ReactNode,
+    type Ref,
     useCallback,
     useEffect,
+    useImperativeHandle,
     useMemo,
     useRef,
     useState,
@@ -21,7 +24,16 @@ const BREAKPOINTS = {
 type Breakpoint = keyof typeof BREAKPOINTS;
 type ResponsiveColumns = Partial<Record<Breakpoint | 'default', number>>;
 
+export interface VirtualizedGridHandle {
+    scrollToIndex: (
+        itemIndex: number,
+        options?: { align?: 'start' | 'center' | 'end' | 'auto'; behavior?: 'auto' | 'smooth' }
+    ) => void;
+    scrollToTop: () => void;
+}
+
 interface VirtualizedGridProps<T> {
+    gridRef?: Ref<VirtualizedGridHandle>;
     items: T[];
     layout?: 'grid' | 'list';
     columns: ResponsiveColumns | ((containerWidth: number) => number);
@@ -50,7 +62,57 @@ function getColumnsForWidth(
     return columns.default ?? 1;
 }
 
+interface VirtualizedRowContentProps<T> {
+    items: T[];
+    rowStartIndex: number;
+    rowEndIndex: number;
+    columnCount: number;
+    gap: number;
+    rowPaddingBottom: number;
+    getItemKey: (item: T, index: number) => string | number;
+    renderItem: (item: T, index: number) => ReactNode;
+}
+
+function VirtualizedRowContentInner<T>({
+    items,
+    rowStartIndex,
+    rowEndIndex,
+    columnCount,
+    gap,
+    rowPaddingBottom,
+    getItemKey,
+    renderItem,
+}: VirtualizedRowContentProps<T>) {
+    const rowItems = items.slice(rowStartIndex, rowEndIndex);
+
+    return (
+        <div
+            className="grid"
+            style={{
+                gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
+                gap: `${gap}px`,
+                paddingBottom: `${rowPaddingBottom}px`,
+            }}
+        >
+            {rowItems.map((item, columnIndex) => {
+                const itemIndex = rowStartIndex + columnIndex;
+                return (
+                    <div key={String(getItemKey(item, itemIndex))} className="min-w-0">
+                        {renderItem(item, itemIndex)}
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+// 行级 memo：滚动期间虚拟列表更新可视区间或位移时，避免已挂载的可见卡片全部重渲染
+const VirtualizedRowContent = memo(VirtualizedRowContentInner) as <T>(
+    props: VirtualizedRowContentProps<T>
+) => ReactNode;
+
 export function VirtualizedGrid<T>({
+    gridRef,
     items,
     layout = 'grid',
     columns,
@@ -68,9 +130,8 @@ export function VirtualizedGrid<T>({
 }: VirtualizedGridProps<T>) {
     'use no memo';
 
-    const [containerWidth, setContainerWidth] = useState(() =>
-        typeof window === 'undefined' ? 1024 : window.innerWidth
-    );
+    // 保持 SSR 与客户端首帧初始值一致，避免移动端 hydration mismatch；挂载后由 ResizeObserver 立即更新为真实宽度
+    const [containerWidth, setContainerWidth] = useState(1024);
     const containerRef = useRef<HTMLDivElement | null>(null);
     const reachEndTriggeredRef = useRef(false);
 
@@ -126,8 +187,6 @@ export function VirtualizedGrid<T>({
         const firstItem = items[rowStartIndex];
         if (!firstItem) return `row-empty-${rowIndex}`;
 
-        // Keep row keys stable across prepend/append updates (especially log stream updates),
-        // otherwise virtualizer measurements are constantly invalidated and spacing falls back to estimates.
         return `row-${String(getItemKey(firstItem, rowStartIndex))}`;
     }, [hasHeaderRow, headerRowCount, hasFooterRow, itemRowCount, columnCount, items, getItemKey]);
 
@@ -137,8 +196,6 @@ export function VirtualizedGrid<T>({
         getScrollElement: () => containerRef.current,
         getItemKey: getVirtualRowKey,
         estimateSize: () => estimateItemHeight + gap,
-        // Use layout height (not transformed visual height) to avoid scale-animation
-        // shrinking measurements during page enter transitions.
         measureElement: (element) =>
             element instanceof HTMLElement
                 ? element.offsetHeight
@@ -146,21 +203,40 @@ export function VirtualizedGrid<T>({
         overscan,
     });
 
+    useImperativeHandle(gridRef, () => ({
+        scrollToIndex: (itemIndex, options) => {
+            if (itemIndex < 0 || itemIndex >= items.length) return;
+            const targetRowIndex = headerRowCount + Math.floor(itemIndex / columnCount);
+            rowVirtualizer.scrollToIndex(targetRowIndex, {
+                align: options?.align ?? 'center',
+                behavior: options?.behavior ?? 'smooth',
+            });
+        },
+        scrollToTop: () => {
+            containerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+        },
+    }), [items.length, headerRowCount, columnCount, rowVirtualizer]);
+
     const virtualRows = rowVirtualizer.getVirtualItems();
 
+    // 基于虚拟行索引做触底检测，避免在滚动帧中同步读取 scrollHeight/scrollTop 引发强制回流
+    let lastVisibleItemRow = -1;
+    for (const row of virtualRows) {
+        const idx = row.index - headerRowCount;
+        if (idx >= 0 && idx < itemRowCount && idx > lastVisibleItemRow) {
+            lastVisibleItemRow = idx;
+        }
+    }
+
     useEffect(() => {
-        if (!onReachEnd || !reachEndEnabled || itemRowCount === 0) return;
-        const el = containerRef.current;
-        if (!el) return;
+        // 加载期间或关闭时重置触发锁，防止单屏未满时完成一页加载后锁死无法继续拉取下一页
+        if (!onReachEnd || !reachEndEnabled || itemRowCount === 0 || lastVisibleItemRow < 0) {
+            reachEndTriggeredRef.current = false;
+            return;
+        }
 
-        // 用真实 scrollTop / scrollHeight / clientHeight 判定"到底",而不是 virtualRows
-        // 的最后 index。virtualRows 受 overscan 和 footer 行影响,会让 lastVirtualIndex
-        // 在用户停在底部时永远 >= triggerIndex,导致 loadMore 完成后触发锁卡死,
-        // 必须用户主动向上滚远才能解锁(用户视角的"滚到底没反应")。
-        const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-        const threshold = (estimateItemHeight + gap) * reachEndOffset;
-
-        if (distance > threshold) {
+        const isNearEnd = lastVisibleItemRow >= itemRowCount - 1 - reachEndOffset;
+        if (!isNearEnd) {
             reachEndTriggeredRef.current = false;
             return;
         }
@@ -168,10 +244,10 @@ export function VirtualizedGrid<T>({
 
         reachEndTriggeredRef.current = true;
         onReachEnd();
-    }, [onReachEnd, reachEndEnabled, itemRowCount, reachEndOffset, virtualRows, estimateItemHeight, gap]);
+    }, [onReachEnd, reachEndEnabled, itemRowCount, reachEndOffset, lastVisibleItemRow]);
 
     return (
-        <div className="relative h-full min-h-0 w-full">
+        <div className="relative h-full min-h-0 w-full overflow-hidden rounded-t-2xl sm:rounded-t-3xl">
             <div
                 ref={containerRef}
                 onScroll={onScroll ? (event) => {
@@ -182,7 +258,7 @@ export function VirtualizedGrid<T>({
                         clientHeight: target.clientHeight,
                     });
                 } : undefined}
-                className="relative h-full w-full overflow-y-auto overscroll-contain rounded-t-3xl"
+                className="relative h-full w-full overflow-y-auto overscroll-y-contain touch-pan-y pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-4 [-webkit-overflow-scrolling:touch]"
             >
                 {rowCount === 0 ? null : (
                     <div className="relative w-full" style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
@@ -193,9 +269,10 @@ export function VirtualizedGrid<T>({
                                         key={virtualRow.key}
                                         data-index={virtualRow.index}
                                         ref={rowVirtualizer.measureElement}
-                                        className="absolute left-0 w-full"
+                                        className="absolute left-0 top-0 w-full"
                                         style={{
-                                            top: `${virtualRow.start}px`,
+                                            transform: `translateY(${virtualRow.start}px)`,
+                                            contain: 'layout style',
                                         }}
                                     >
                                         {header}
@@ -211,9 +288,10 @@ export function VirtualizedGrid<T>({
                                         key={virtualRow.key}
                                         data-index={virtualRow.index}
                                         ref={rowVirtualizer.measureElement}
-                                        className="absolute left-0 w-full"
+                                        className="absolute left-0 top-0 w-full"
                                         style={{
-                                            top: `${virtualRow.start}px`,
+                                            transform: `translateY(${virtualRow.start}px)`,
+                                            contain: 'layout style',
                                         }}
                                     >
                                         {footer}
@@ -223,7 +301,6 @@ export function VirtualizedGrid<T>({
 
                             const rowStartIndex = itemRowIndex * columnCount;
                             const rowEndIndex = Math.min(rowStartIndex + columnCount, items.length);
-                            const rowItems = items.slice(rowStartIndex, rowEndIndex);
                             const rowPaddingBottom = itemRowIndex === itemRowCount - 1 && !hasFooterRow ? 0 : gap;
 
                             return (
@@ -231,29 +308,22 @@ export function VirtualizedGrid<T>({
                                     key={virtualRow.key}
                                     data-index={virtualRow.index}
                                     ref={rowVirtualizer.measureElement}
-                                    className="absolute left-0 w-full"
+                                    className="absolute left-0 top-0 w-full"
                                     style={{
-                                        // Keep fixed-position descendants anchored to the viewport.
-                                        top: `${virtualRow.start}px`,
+                                        transform: `translateY(${virtualRow.start}px)`,
+                                        contain: 'layout style',
                                     }}
                                 >
-                                    <div
-                                        className="grid"
-                                        style={{
-                                            gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
-                                            gap: `${gap}px`,
-                                            paddingBottom: `${rowPaddingBottom}px`,
-                                        }}
-                                    >
-                                        {rowItems.map((item, columnIndex) => {
-                                            const itemIndex = rowStartIndex + columnIndex;
-                                            return (
-                                                <div key={String(getItemKey(item, itemIndex))} className="min-w-0">
-                                                    {renderItem(item, itemIndex)}
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
+                                    <VirtualizedRowContent
+                                        items={items}
+                                        rowStartIndex={rowStartIndex}
+                                        rowEndIndex={rowEndIndex}
+                                        columnCount={columnCount}
+                                        gap={gap}
+                                        rowPaddingBottom={rowPaddingBottom}
+                                        getItemKey={getItemKey}
+                                        renderItem={renderItem}
+                                    />
                                 </div>
                             );
                         })}

@@ -45,19 +45,19 @@ function TaskRow({ icon: Icon, label, settingKey, last, running, runLabel, pendi
     const field = useSettingField(settingKey);
 
     return (
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div className="flex min-w-0 flex-col gap-1">
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2.5 sm:gap-3">
                     <Icon className="h-5 w-5 shrink-0 text-muted-foreground" />
                     <span className="text-sm font-medium">{label}</span>
                 </div>
                 {last !== undefined && (
-                    <span className="ml-8 text-xs text-muted-foreground">
+                    <span className="ml-7.5 sm:ml-8 text-xs text-muted-foreground">
                         {t('syncTasks.last')}: {last}
                     </span>
                 )}
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex w-full sm:w-auto sm:shrink-0 items-center gap-2">
                 <Input
                     type="number"
                     min="0"
@@ -65,9 +65,9 @@ function TaskRow({ icon: Icon, label, settingKey, last, running, runLabel, pendi
                     onChange={(e) => field.setValue(e.target.value)}
                     onBlur={field.save}
                     placeholder={t('syncTasks.intervalPlaceholder')}
-                    className="w-28 rounded-xl"
+                    className="flex-1 sm:flex-none sm:w-28 rounded-xl"
                 />
-                <Button variant="outline" size="sm" onClick={onRun} disabled={running} className="rounded-xl">
+                <Button variant="outline" size="sm" onClick={onRun} disabled={running} className="shrink-0 rounded-xl">
                     {running ? pendingLabel : runLabel}
                 </Button>
             </div>
@@ -131,9 +131,9 @@ export function SettingSyncTasks() {
                 })}
             />
 
-            <label className="flex flex-wrap items-center justify-between gap-3 text-sm">
+            <label className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 text-sm">
                 <span>{t('syncTasks.modelFilter')}</span>
-                <Input className="max-w-full sm:w-64" spellCheck={false}
+                <Input className="w-full sm:w-64 rounded-xl" spellCheck={false}
                     value={modelFilter.value} onChange={(event) => modelFilter.setValue(event.target.value)}
                     onBlur={modelFilter.save} placeholder={t('syncTasks.modelFilterPlaceholder')}
                 />

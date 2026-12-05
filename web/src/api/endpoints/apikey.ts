@@ -106,10 +106,11 @@ export type UpdateAPIKeyRequest = Pick<APIKey, 'id'> & CreateAPIKeyRequest;
 export function useAPIKeyList() {
     return useQuery({
         queryKey: ['apikeys', 'list'],
-        queryFn: async () => {
-            return apiClient.get<APIKey[]>('/api/v1/apikey/list');
+        queryFn: async ({ signal }) => {
+            return apiClient.get<APIKey[]>('/api/v1/apikey/list', undefined, { signal });
         },
-        refetchInterval: 30000,
+        staleTime: 5 * 60 * 1000,
+        refetchOnWindowFocus: true,
     });
 }
 

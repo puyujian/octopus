@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -35,6 +36,7 @@ import {
 } from "@/api/endpoints/site";
 import { PageWrapper } from "@/components/common/PageWrapper";
 import { toast } from "@/components/common/Toast";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
   Tooltip,
   TooltipContent,
@@ -648,8 +650,54 @@ export function Site() {
   const [highlightedAccountId, setHighlightedAccountId] = useState<number | null>(
     null,
   );
+  const siteFlashTimerRef = useRef<number | null>(null);
+  const accountFlashTimerRef = useRef<number | null>(null);
+  const isDesktop = !useIsMobile();
+  const isDesktopRef = useRef(isDesktop);
 
-  const searchTerm = useSearchStore((state) => state.getSearchTerm("site"));
+  useEffect(() => {
+    isDesktopRef.current = isDesktop;
+    const observers = cardObserversRef.current;
+    const elements = cardElementsRef.current;
+
+    if (!isDesktop) {
+      for (const observer of observers.values()) {
+        observer.disconnect();
+      }
+      observers.clear();
+      return;
+    }
+
+    for (const [siteID, node] of elements.entries()) {
+      if (observers.has(siteID)) continue;
+      const observer = new ResizeObserver((entries) => {
+        const nextHeight = Math.round(
+          entries[0]?.contentRect.height ?? node.getBoundingClientRect().height,
+        );
+        setSiteCardHeights((current) =>
+          current[siteID] === nextHeight
+            ? current
+            : { ...current, [siteID]: nextHeight },
+        );
+      });
+      observer.observe(node);
+      observers.set(siteID, observer);
+    }
+  }, [isDesktop]);
+
+  useEffect(() => {
+    return () => {
+      if (siteFlashTimerRef.current !== null) {
+        window.clearTimeout(siteFlashTimerRef.current);
+      }
+      if (accountFlashTimerRef.current !== null) {
+        window.clearTimeout(accountFlashTimerRef.current);
+      }
+    };
+  }, []);
+
+  const rawSearchTerm = useSearchStore((state) => state.getSearchTerm("site"));
+  const searchTerm = useDeferredValue(rawSearchTerm);
   const setSearchTerm = useSearchStore((state) => state.setSearchTerm);
   const siteSortField = useToolbarViewOptionsStore((state) =>
     state.getSortField("site"),
@@ -698,6 +746,10 @@ export function Site() {
       }
 
       elements.set(siteID, node);
+      if (!isDesktopRef.current) {
+        return;
+      }
+
       const observer = new ResizeObserver((entries) => {
         const nextHeight = Math.round(
           entries[0]?.contentRect.height ?? node.getBoundingClientRect().height,
@@ -752,16 +804,24 @@ export function Site() {
   const flashTarget = useCallback(
     (target: "site" | "account", id: number) => {
       if (target === "site") {
+        if (siteFlashTimerRef.current !== null) {
+          window.clearTimeout(siteFlashTimerRef.current);
+        }
         setHighlightedSiteId(id);
-        window.setTimeout(() => {
+        siteFlashTimerRef.current = window.setTimeout(() => {
           setHighlightedSiteId((current) => (current === id ? null : current));
+          siteFlashTimerRef.current = null;
         }, 1800);
         return;
       }
 
+      if (accountFlashTimerRef.current !== null) {
+        window.clearTimeout(accountFlashTimerRef.current);
+      }
       setHighlightedAccountId(id);
-      window.setTimeout(() => {
+      accountFlashTimerRef.current = window.setTimeout(() => {
         setHighlightedAccountId((current) => (current === id ? null : current));
+        accountFlashTimerRef.current = null;
       }, 1800);
     },
     [],
@@ -1344,6 +1404,7 @@ export function Site() {
   }, [pendingSiteJump, visibleSites, clearPendingJump, flashTarget]);
 
   const masonryColumns = useMemo<[VisibleSite[], VisibleSite[]]>(() => {
+    if (!isDesktop) return [[], []];
     const left: VisibleSite[] = [];
     const right: VisibleSite[] = [];
     let leftHeight = 0;
@@ -1364,7 +1425,7 @@ export function Site() {
     }
 
     return [left, right];
-  }, [visibleSites, expandedSiteIds, siteCardHeights]);
+  }, [isDesktop, visibleSites, expandedSiteIds, siteCardHeights]);
 
   const renderSiteCard = ({
     site,
@@ -1379,7 +1440,7 @@ export function Site() {
       <section
         key={site.id}
         className={cn(
-          "rounded-[28px] border bg-card p-5 shadow-[0_20px_60px_-42px_rgba(15,23,42,0.45)] transition-colors",
+          "rounded-2xl sm:rounded-[28px] border bg-card p-3.5 sm:p-5 shadow-[0_20px_60px_-42px_rgba(15,23,42,0.45)] transition-colors",
           cardToneClass(summary.healthTone),
           highlightedSiteId === site.id &&
             "ring-2 ring-primary/35 ring-offset-2 ring-offset-background",
@@ -1532,7 +1593,7 @@ export function Site() {
                   </PopoverTrigger>
                   <PopoverContent
                     align="end"
-                    className="w-52 rounded-2xl border border-border/60 bg-card p-2"
+                    className="w-52 max-w-[calc(100vw-1rem)] rounded-2xl border border-border/60 bg-card p-2"
                   >
                     <div className="grid gap-1">
                       <button
@@ -1627,10 +1688,10 @@ export function Site() {
               {isExpanded ? (
                 <motion.div
                   key="site-accounts"
-                  initial={{ height: 0, opacity: 0 }}
+                  initial={isDesktop ? { height: 0, opacity: 0 } : false}
                   animate={{ height: "auto", opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.22, ease: "easeOut" }}
+                  exit={isDesktop ? { height: 0, opacity: 0 } : { opacity: 0 }}
+                  transition={{ duration: isDesktop ? 0.22 : 0, ease: "easeOut" }}
                   className="overflow-hidden"
                 >
                   <div className="mt-4 border-t border-border/60 pt-4">
@@ -1665,7 +1726,7 @@ export function Site() {
                               key={account.id}
                               ref={(node) => setAccountElementRef(account.id, node)}
                               className={cn(
-                                "rounded-2xl border px-4 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-colors",
+                                "rounded-2xl border px-3 py-2.5 sm:px-4 sm:py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-colors",
                                 cardToneClass(accountTone),
                                 highlightedAccountId === account.id &&
                                   "ring-2 ring-primary/35 ring-offset-2 ring-offset-background",
@@ -1786,7 +1847,7 @@ export function Site() {
                                       </PopoverTrigger>
                                       <PopoverContent
                                         align="end"
-                                        className="w-44 rounded-2xl border border-border/60 bg-card p-2"
+                                        className="w-44 max-w-[calc(100vw-1rem)] rounded-2xl border border-border/60 bg-card p-2"
                                       >
                                         <div className="grid gap-1">
                                           <button
@@ -1911,30 +1972,31 @@ export function Site() {
   };
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto overscroll-contain rounded-t-3xl">
-      <PageWrapper
-        className="space-y-4 pb-24 md:pb-4"
-        childLayout={false}
-        animateChildren={false}
-      >
-        <CheckinPanel
-          sites={sites}
-          inventory={inventory}
-          statusDayKey={statusDayKey}
-          visibleSiteCount={visibleSites.length}
-          visibleAccountCount={visibleAccountCount}
-          searchTerm={searchTerm.trim()}
-          hasActiveFilters={hasActiveFilters}
-          onClearFilters={clearFilters}
-          activeFilterStatuses={checkinFilterStatuses}
-          onFilterChange={handleCheckinFilterChange}
-          allTags={allTags}
-          activeTags={tagFilters}
-          onTagFilterChange={handleTagFilterChange}
-        />
+    <div className="h-full min-h-0 overflow-hidden rounded-t-2xl sm:rounded-t-3xl">
+      <div className="h-full overflow-y-auto overscroll-y-contain touch-pan-y [-webkit-overflow-scrolling:touch]">
+        <PageWrapper
+          className="space-y-3.5 sm:space-y-4 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-4"
+          childLayout={false}
+          animateChildren={false}
+        >
+          <CheckinPanel
+            sites={sites}
+            inventory={inventory}
+            statusDayKey={statusDayKey}
+            visibleSiteCount={visibleSites.length}
+            visibleAccountCount={visibleAccountCount}
+            searchTerm={searchTerm.trim()}
+            hasActiveFilters={hasActiveFilters}
+            onClearFilters={clearFilters}
+            activeFilterStatuses={checkinFilterStatuses}
+            onFilterChange={handleCheckinFilterChange}
+            allTags={allTags}
+            activeTags={tagFilters}
+            onTagFilterChange={handleTagFilterChange}
+          />
 
-        {selectedSiteIds.length > 0 ? (
-          <section className="sticky top-0 z-30 rounded-3xl border border-border/70 bg-card/95 p-4 shadow-[0_20px_60px_-42px_rgba(15,23,42,0.45)] backdrop-blur supports-[backdrop-filter]:bg-card/90">
+          {selectedSiteIds.length > 0 ? (
+            <section className="sticky top-0 z-30 rounded-3xl border border-border/70 bg-card/98 p-4 shadow-sm md:bg-card/90 md:backdrop-blur">
             <div className="flex flex-wrap items-center gap-3">
               {(() => {
                 const visibleIds = visibleSites.map((item) => item.site.id);
@@ -2075,18 +2137,8 @@ export function Site() {
         ) : null}
 
         {visibleSites.length > 0 ? (
-          <>
-            <div className="space-y-4 md:hidden">
-              {visibleSites.map((item) => (
-                <div
-                  key={item.site.id}
-                  ref={getSiteCardMeasureRef(item.site.id)}
-                >
-                  {renderSiteCard(item)}
-                </div>
-              ))}
-            </div>
-            <div className="hidden items-start gap-4 md:grid md:grid-cols-2">
+          isDesktop ? (
+            <div className="grid grid-cols-2 items-start gap-4">
               <div className="space-y-4">
                 {masonryColumns[0].map((item) => (
                   <div
@@ -2108,9 +2160,21 @@ export function Site() {
                 ))}
               </div>
             </div>
-          </>
+          ) : (
+            <div className="space-y-3">
+              {visibleSites.map((item) => (
+                <div
+                  key={item.site.id}
+                  ref={getSiteCardMeasureRef(item.site.id)}
+                >
+                  {renderSiteCard(item)}
+                </div>
+              ))}
+            </div>
+          )
         ) : null}
-      </PageWrapper>
+        </PageWrapper>
+      </div>
 
       <SiteEditDialog
         key={editingSite ? `edit-site-${editingSite.id}` : "create-site"}
@@ -2150,7 +2214,7 @@ export function Site() {
           if (!open) setLastImportResult(null);
         }}
       >
-        <DialogContent className="max-w-3xl rounded-3xl max-h-[85vh] overflow-y-auto">
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:w-full sm:max-w-3xl rounded-2xl sm:rounded-3xl max-h-[85dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <FileJson className="size-5" />
@@ -2364,14 +2428,14 @@ export function Site() {
       </Dialog>
 
       <Dialog open={archivedDialogOpen} onOpenChange={setArchivedDialogOpen}>
-        <DialogContent className="flex h-[min(85vh,42rem)] max-w-3xl flex-col overflow-hidden rounded-3xl border-border/70 p-0 sm:max-w-3xl">
-          <DialogHeader className="shrink-0 border-b border-border/60 px-6 py-4">
+        <DialogContent className="flex h-[88dvh] w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-2xl border-border/70 p-0 sm:h-[min(85vh,42rem)] sm:w-full sm:max-w-3xl sm:rounded-3xl">
+          <DialogHeader className="shrink-0 border-b border-border/60 px-4 py-3 sm:px-6 sm:py-4">
             <DialogTitle>归档站点</DialogTitle>
             <DialogDescription>
               归档的站点仍保留账号、Key 和模型配置，托管渠道会被下线。点击恢复会还原到主列表（默认保持禁用状态，启用后会自动重建托管渠道）。
             </DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 sm:px-6 sm:py-4">
             {archivedLoading ? (
               <div className="py-10 text-center text-sm text-muted-foreground">
                 正在加载归档站点...

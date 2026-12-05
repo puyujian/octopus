@@ -461,13 +461,14 @@ function invalidateSiteChannelAndRelated(queryClient: ReturnType<typeof useQuery
     queryClient.invalidateQueries({ queryKey: ['models', 'channel'] });
 }
 
-export function useSiteChannelList(options: { includeHistory?: boolean } = {}) {
+export function useSiteChannelList(options: { includeHistory?: boolean; enabled?: boolean; refetchInterval?: number | false } = {}) {
     const includeHistory = options.includeHistory ?? true;
     return useQuery({
         queryKey: ['site-channel', 'list', { includeHistory }],
-        queryFn: async () => apiClient.get<SiteChannelCardServer[]>(`/api/v1/site-channel/list?include_history=${includeHistory}`),
+        queryFn: async ({ signal }) => apiClient.get<SiteChannelCardServer[]>(`/api/v1/site-channel/list?include_history=${includeHistory}`, undefined, { signal }),
         select: (cards) => cards.map(normalizeSiteChannelCard),
-        refetchInterval: 30000,
+        enabled: options.enabled ?? true,
+        refetchInterval: options.refetchInterval ?? 30000,
     });
 }
 

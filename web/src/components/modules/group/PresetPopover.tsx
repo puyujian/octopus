@@ -154,6 +154,7 @@ export function PresetPopover({ group }: PresetPopoverProps) {
                 <PopoverTrigger asChild>
                     <button
                         type="button"
+                        aria-label={t('preset.title')}
                         className="p-1.5 rounded-lg transition-colors hover:bg-muted text-muted-foreground hover:text-foreground"
                     >
                         <Tooltip side="top" sideOffset={10} align="center">
@@ -169,7 +170,7 @@ export function PresetPopover({ group }: PresetPopoverProps) {
                     align="end"
                     side="bottom"
                     sideOffset={8}
-                    className="w-[20rem] rounded-2xl border border-border/60 bg-card p-3 shadow-xl"
+                    className="w-[20rem] max-w-[calc(100vw-1rem)] rounded-2xl border border-border/60 bg-card p-3 shadow-xl"
                 >
                     <div className="flex flex-col gap-3">
                         <div className="flex items-center justify-between">
@@ -300,7 +301,7 @@ export function PresetPopover({ group }: PresetPopoverProps) {
                                             )}
                                         </button>
 
-                                        <div className="flex items-center gap-0.5 opacity-0 group-hover/preset:opacity-100 transition-opacity">
+                                        <div className="flex items-center gap-0.5 opacity-100 md:opacity-0 md:group-hover/preset:opacity-100 transition-opacity">
                                             <MorphingDialog key={`preset-edit-${preset.id}`}>
                                                 <MorphingDialogTrigger
                                                     aria-label={t('preset.edit')}
@@ -318,7 +319,7 @@ export function PresetPopover({ group }: PresetPopoverProps) {
                                                     onOpened={() => setPendingEditId(null)}
                                                 />
                                                 <MorphingDialogContainer>
-                                                    <MorphingDialogContent className="relative w-screen max-w-full md:max-w-4xl bg-card text-card-foreground px-4 py-3 sm:px-6 sm:py-4 rounded-2xl sm:rounded-3xl h-auto max-h-[calc(100dvh-1rem)] overflow-y-auto overscroll-contain md:h-[calc(100vh-2rem)] md:max-h-none md:overflow-hidden flex flex-col">
+                                                    <MorphingDialogContent className="relative w-[calc(100vw-1rem)] sm:w-screen max-w-full md:max-w-4xl bg-card text-card-foreground px-4 py-3 sm:px-6 sm:py-4 rounded-2xl sm:rounded-3xl h-auto max-h-[calc(100dvh-1rem)] overflow-y-auto overscroll-contain md:h-[calc(100vh-2rem)] md:max-h-none md:overflow-hidden flex flex-col">
                                                         <PresetEditorContent preset={preset} />
                                                     </MorphingDialogContent>
                                                 </MorphingDialogContainer>
@@ -327,6 +328,7 @@ export function PresetPopover({ group }: PresetPopoverProps) {
                                                 <TooltipTrigger asChild>
                                                     <button
                                                         type="button"
+                                                        aria-label={t('preset.clone')}
                                                         onClick={() => handleClone(preset)}
                                                         disabled={clonePreset.isPending}
                                                         className="p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground disabled:opacity-50"
@@ -341,6 +343,7 @@ export function PresetPopover({ group }: PresetPopoverProps) {
                                                     <TooltipTrigger asChild>
                                                         <button
                                                             type="button"
+                                                            aria-label={t('preset.delete')}
                                                             onClick={() => setPending({ kind: 'delete', presetID: preset.id })}
                                                             className="p-1 rounded-md hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
                                                         >

@@ -15,21 +15,25 @@ export function Home() {
     const dashboard = useRef<HTMLDivElement>(null);
     const [hideNames, setHideNames] = useState(false);
     return (
-        <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-6 pb-24 md:pb-4 rounded-t-3xl">
-            <div ref={dashboard} className="space-y-6 bg-background">
-                <div className="flex justify-end gap-2" data-share-exclude>
-                    <button type="button" className="grid size-10 place-items-center rounded-xl border border-border bg-card"
-                        aria-label={t('hideChannelName')} aria-pressed={hideNames} title={t('hideChannelName')}
-                        onClick={() => setHideNames((value) => !value)}>
-                        {hideNames ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                    </button>
-                    <ShareImageButton target={dashboard} />
-                </div>
-                <StatsChart />
-                <div data-share-exclude><GroupHealthSummaryStrip /></div>
-                <Activity />
-                <Rank hideNames={hideNames} />
+        <div className="h-full min-h-0 overflow-hidden rounded-t-2xl sm:rounded-t-3xl">
+            <div className="h-full overflow-y-auto overscroll-y-contain touch-pan-y pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-4 [-webkit-overflow-scrolling:touch]">
+                <PageWrapper childLayout={false} className="space-y-4 sm:space-y-6">
+                    <div ref={dashboard} className="space-y-4 sm:space-y-6 bg-background">
+                        <div className="flex justify-end gap-2" data-share-exclude>
+                            <button type="button" className="grid size-10 place-items-center rounded-xl border border-border bg-card"
+                                aria-label={t('hideChannelName')} aria-pressed={hideNames} title={t('hideChannelName')}
+                                onClick={() => setHideNames((value) => !value)}>
+                                {hideNames ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                            </button>
+                            <ShareImageButton target={dashboard} />
+                        </div>
+                        <StatsChart />
+                        <div data-share-exclude><GroupHealthSummaryStrip /></div>
+                        <Activity />
+                        <Rank hideNames={hideNames} />
+                    </div>
+                </PageWrapper>
             </div>
-        </PageWrapper>
+        </div>
     );
 }

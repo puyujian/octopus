@@ -41,7 +41,7 @@ function NumberFieldRow({ settingKey, label, placeholder, tooltip, icon, min, ma
                 onChange={(e) => field.setValue(e.target.value)}
                 onBlur={field.save}
                 placeholder={placeholder}
-                className="w-48 rounded-xl"
+                className="w-full sm:w-48 rounded-xl"
             />
         </SettingRow>
     );
@@ -55,7 +55,7 @@ export function SettingReliability() {
     return (
         <SettingCard icon={ShieldCheck} title={t('reliability.title')}>
             {/* 分组健康检查 */}
-            <SettingRow icon={HeartPulse} label={t('groupHealth.label')} tooltip={t('groupHealth.description')}>
+            <SettingRow icon={HeartPulse} label={t('groupHealth.label')} tooltip={t('groupHealth.description')} inline>
                 <Switch checked={groupHealth.enabled} onCheckedChange={groupHealth.toggle} />
             </SettingRow>
 
@@ -82,7 +82,7 @@ export function SettingReliability() {
 
             {/* 被动离群退役 */}
             <SettingSection title={t('outlierRetirement.title')} tooltip={t('outlierRetirement.hint')} />
-            <SettingRow label={t('outlierRetirement.enabled.label')}>
+            <SettingRow label={t('outlierRetirement.enabled.label')} inline>
                 <Switch checked={outlier.enabled} onCheckedChange={outlier.toggle} />
             </SettingRow>
             {outlier.enabled && OUTLIER_FIELDS.map((f) => (

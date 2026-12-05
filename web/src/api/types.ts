@@ -23,6 +23,26 @@ export interface ApiError {
 }
 
 /**
+ * 标准 API Error 类，兼容 instanceof Error 判断
+ */
+export class ApiRequestError extends Error implements ApiError {
+    code: number;
+    errorCode?: string;
+    rawMessage?: string;
+    params?: ApiErrorParams;
+
+    constructor(init: ApiError) {
+        super(init.message);
+        this.name = 'ApiRequestError';
+        this.code = init.code;
+        this.errorCode = init.errorCode;
+        this.rawMessage = init.rawMessage;
+        this.params = init.params;
+        Object.setPrototypeOf(this, new.target.prototype);
+    }
+}
+
+/**
  * 分页请求参数
  */
 export interface PaginationParams {

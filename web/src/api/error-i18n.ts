@@ -1,15 +1,15 @@
-import enLocale from '../../public/locale/en.json';
-import zhHansLocale from '../../public/locale/zh_hans.json';
-import zhHantLocale from '../../public/locale/zh_hant.json';
+import zhHansLocale from '@/locales/zh_hans.json';
 import { useSettingStore, type Locale } from '@/stores/setting';
 
 export type ErrorValues = Record<string, string | number | boolean | null | undefined>;
 
-const errorMessages: Record<Locale, unknown> = {
+const errorMessages: Partial<Record<Locale, unknown>> = {
     zh_hans: zhHansLocale.errors,
-    zh_hant: zhHantLocale.errors,
-    en: enLocale.errors,
 };
+
+export function registerLocaleErrorMessages(locale: Locale, errors: unknown) {
+    errorMessages[locale] = errors;
+}
 
 function getErrorMessageFallbacks(locale: Locale): unknown[] {
     if (locale.startsWith('en')) {

@@ -92,13 +92,13 @@ export function SettingData() {
                     onChange={(e) => statsInterval.setValue(e.target.value)}
                     onBlur={statsInterval.save}
                     placeholder={t('statsSaveInterval.placeholder')}
-                    className="w-48 rounded-xl"
+                    className="w-full sm:w-48 rounded-xl"
                 />
             </SettingRow>
 
             {/* 历史日志 */}
             <SettingSection title={t('log.title')} />
-            <SettingRow icon={ScrollText} label={t('log.enabled.label')}>
+            <SettingRow icon={ScrollText} label={t('log.enabled.label')} inline>
                 <Switch checked={logEnabled.enabled} onCheckedChange={logEnabled.toggle} />
             </SettingRow>
             <SettingRow icon={Calendar} label={t('log.keepPeriod.label')}>
@@ -108,11 +108,11 @@ export function SettingData() {
                     onChange={(e) => keepPeriod.setValue(e.target.value)}
                     onBlur={keepPeriod.save}
                     placeholder={t('log.keepPeriod.placeholder')}
-                    className="w-48 rounded-xl"
+                    className="w-full sm:w-48 rounded-xl"
                     disabled={!logEnabled.enabled}
                 />
             </SettingRow>
-            <SettingRow icon={Trash2} label={t('log.clear.label')}>
+            <SettingRow icon={Trash2} label={t('log.clear.label')} inline>
                 <Button
                     variant="destructive"
                     size="sm"

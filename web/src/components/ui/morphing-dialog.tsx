@@ -20,6 +20,7 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { XIcon } from 'lucide-react';
 import useClickOutside from '@/hooks/useClickOutside';
+import { useIsCoarseOrSmallScreen } from '@/hooks/use-mobile';
 
 const PORTAL_IGNORED_SLOTS = [
   'select-content',
@@ -36,6 +37,11 @@ export type MorphingDialogContextType = {
   setIsOpen: React.Dispatch<React.SetStateAction<boolean>>;
   uniqueId: string;
   triggerRef: React.RefObject<HTMLDivElement | null>;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
+  layoutAnimationEnabled: boolean;
+  portalActive: boolean;
+  markPortalActive: () => void;
+  handleExitComplete: () => void;
 };
 
 const MorphingDialogContext =
@@ -56,6 +62,8 @@ export type MorphingDialogProviderProps = {
   transition?: Transition;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  disableLayoutAnimation?: boolean;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
 };
 
 function MorphingDialogProvider({
@@ -63,18 +71,45 @@ function MorphingDialogProvider({
   transition,
   open: controlledOpen,
   onOpenChange,
+  disableLayoutAnimation = false,
+  returnFocusRef,
 }: MorphingDialogProviderProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const isControlled = controlledOpen !== undefined;
   const isOpen = isControlled ? (controlledOpen as boolean) : uncontrolledOpen;
+  const [portalActive, setPortalActive] = useState(Boolean(controlledOpen));
+  const isOpenRef = useRef(isOpen);
   const uniqueId = useId();
   const triggerRef = useRef<HTMLDivElement>(null!);
+  const isCoarseOrSmall = useIsCoarseOrSmallScreen();
+  const layoutAnimationEnabled = !disableLayoutAnimation && !isCoarseOrSmall;
+
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+  }, [isOpen]);
+
+  const markPortalActive = useCallback(() => {
+    setPortalActive(true);
+  }, []);
+
+  const handleExitComplete = useCallback(() => {
+    if (!isOpenRef.current) {
+      setPortalActive(false);
+    }
+  }, []);
 
   const setIsOpen = useCallback<React.Dispatch<React.SetStateAction<boolean>>>(
     (value) => {
       // 非受控：直接交给 setUncontrolledOpen，由 React 基于最新 state 计算，
       // 避免 useCallback 闭包捕获到陈旧的 uncontrolledOpen
       if (!isControlled) {
+        const nextEstimate =
+          typeof value === 'function'
+            ? (value as (p: boolean) => boolean)(isOpenRef.current)
+            : value;
+        if (nextEstimate) {
+          setPortalActive(true);
+        }
         setUncontrolledOpen(value);
         return;
       }
@@ -84,6 +119,9 @@ function MorphingDialogProvider({
         typeof value === 'function'
           ? (value as (prev: boolean) => boolean)(current)
           : value;
+      if (next) {
+        setPortalActive(true);
+      }
       if (next !== current) onOpenChange?.(next);
     },
     [isControlled, controlledOpen, onOpenChange]
@@ -95,13 +133,31 @@ function MorphingDialogProvider({
       setIsOpen,
       uniqueId,
       triggerRef,
+      returnFocusRef,
+      layoutAnimationEnabled,
+      portalActive,
+      markPortalActive,
+      handleExitComplete,
     }),
-    [isOpen, setIsOpen, uniqueId]
+    [
+      isOpen,
+      setIsOpen,
+      uniqueId,
+      returnFocusRef,
+      layoutAnimationEnabled,
+      portalActive,
+      markPortalActive,
+      handleExitComplete,
+    ]
   );
 
   return (
     <MorphingDialogContext.Provider value={contextValue}>
-      <MotionConfig transition={transition}>{children}</MotionConfig>
+      {transition ? (
+        <MotionConfig transition={transition}>{children}</MotionConfig>
+      ) : (
+        children
+      )}
     </MorphingDialogContext.Provider>
   );
 }
@@ -111,11 +167,26 @@ export type MorphingDialogProps = {
   transition?: Transition;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  disableLayoutAnimation?: boolean;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
 };
 
-function MorphingDialog({ children, transition, open, onOpenChange }: MorphingDialogProps) {
+function MorphingDialog({
+  children,
+  transition,
+  open,
+  onOpenChange,
+  disableLayoutAnimation,
+  returnFocusRef,
+}: MorphingDialogProps) {
   return (
-    <MorphingDialogProvider transition={transition} open={open} onOpenChange={onOpenChange}>
+    <MorphingDialogProvider
+      transition={transition}
+      open={open}
+      onOpenChange={onOpenChange}
+      disableLayoutAnimation={disableLayoutAnimation}
+      returnFocusRef={returnFocusRef}
+    >
       {children}
     </MorphingDialogProvider>
   );
@@ -138,7 +209,8 @@ function MorphingDialogTrigger({
   onClick,
   'aria-label': ariaLabel,
 }: MorphingDialogTriggerProps) {
-  const { setIsOpen, isOpen, uniqueId, triggerRef } = useMorphingDialog();
+  const { setIsOpen, isOpen, uniqueId, triggerRef, layoutAnimationEnabled } =
+    useMorphingDialog();
 
   const handleClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
@@ -158,6 +230,27 @@ function MorphingDialogTrigger({
     },
     [isOpen, setIsOpen]
   );
+
+  // 移动端/禁用布局动画场景下，渲染轻量原生 div，避免虚拟列表滚动时反复注册全局 layoutId 投影树导致卡顿
+  if (!layoutAnimationEnabled) {
+    return (
+      <div
+        ref={triggerRefProp ?? triggerRef}
+        className={cn('relative cursor-pointer', className)}
+        onClick={handleClick}
+        onKeyDown={handleKeyDown}
+        style={style}
+        aria-haspopup='dialog'
+        aria-expanded={isOpen}
+        aria-controls={`motion-ui-morphing-dialog-content-${uniqueId}`}
+        aria-label={ariaLabel ?? `Open dialog ${uniqueId}`}
+        role='button'
+        tabIndex={0}
+      >
+        {children}
+      </div>
+    );
+  }
 
   // Important: when dialog is open, framer-motion shared-layout can temporarily
   // "flash" the trigger back into its original position during internal re-layouts.
@@ -207,7 +300,15 @@ function MorphingDialogContent({
   className,
   style,
 }: MorphingDialogContentProps) {
-  const { setIsOpen, isOpen, uniqueId, triggerRef } = useMorphingDialog();
+  const {
+    setIsOpen,
+    isOpen,
+    uniqueId,
+    triggerRef,
+    returnFocusRef,
+    layoutAnimationEnabled,
+    markPortalActive,
+  } = useMorphingDialog();
   const containerRef = useRef<HTMLDivElement>(null!);
   const firstFocusableElementRef = useRef<HTMLElement | null>(null);
   const lastFocusableElementRef = useRef<HTMLElement | null>(null);
@@ -248,33 +349,34 @@ function MorphingDialogContent({
   }, [setIsOpen]);
 
   useEffect(() => {
-    if (isOpen) {
-      document.body.classList.add('overflow-hidden');
-      // Defer focusable-elements scan + focus() to next frame so the morph
-      // animation can start on the same frame the dialog opens. The synchronous
-      // querySelectorAll + focus() on a heavy panel triggers forced reflow and
-      // delays the layout-animation FLIP measure, which was the major cause of
-      // the "open click feels stuck" perception.
-      const rafId = window.requestAnimationFrame(() => {
-        const root = containerRef.current;
-        if (!root) return;
-        const focusableElements = root.querySelectorAll(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-        );
-        if (focusableElements && focusableElements.length > 0) {
-          firstFocusableElementRef.current = focusableElements[0] as HTMLElement;
-          lastFocusableElementRef.current = focusableElements[focusableElements.length - 1] as HTMLElement;
-          (focusableElements[0] as HTMLElement).focus();
-        }
-      });
-      return () => {
-        window.cancelAnimationFrame(rafId);
-      };
-    } else {
+    if (!isOpen) return;
+
+    const focusReturnTarget = returnFocusRef?.current ?? triggerRef.current;
+    document.body.classList.add('overflow-hidden');
+    // Defer focusable-elements scan + focus() to next frame so the open
+    // animation can start on the same frame without triggering forced reflow.
+    const rafId = window.requestAnimationFrame(() => {
+      markPortalActive();
+      const root = containerRef.current;
+      if (!root) return;
+      const focusableElements = root.querySelectorAll(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusableElements && focusableElements.length > 0) {
+        firstFocusableElementRef.current = focusableElements[0] as HTMLElement;
+        lastFocusableElementRef.current = focusableElements[focusableElements.length - 1] as HTMLElement;
+        (focusableElements[0] as HTMLElement).focus();
+      }
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
       document.body.classList.remove('overflow-hidden');
-      triggerRef.current?.focus();
-    }
-  }, [isOpen, triggerRef]);
+      if (focusReturnTarget?.isConnected) {
+        focusReturnTarget.focus();
+      }
+    };
+  }, [isOpen, triggerRef, returnFocusRef, markPortalActive]);
 
   useClickOutside(
     containerRef,
@@ -294,9 +396,31 @@ function MorphingDialogContent({
     }
   );
 
+  if (!layoutAnimationEnabled) {
+    return (
+      <motion.div
+        ref={containerRef}
+        id={`motion-ui-morphing-dialog-content-${uniqueId}`}
+        initial={{ opacity: 0, scale: 0.96, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.97, y: 8 }}
+        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+        className={cn('overflow-hidden', className)}
+        style={style}
+        role='dialog'
+        aria-modal='true'
+        aria-labelledby={`motion-ui-morphing-dialog-title-${uniqueId}`}
+        aria-describedby={`motion-ui-morphing-dialog-description-${uniqueId}`}
+      >
+        {children}
+      </motion.div>
+    );
+  }
+
   return (
     <motion.div
       ref={containerRef}
+      id={`motion-ui-morphing-dialog-content-${uniqueId}`}
       layoutId={`dialog-${uniqueId}`}
       className={cn('overflow-hidden', className)}
       style={style}
@@ -317,30 +441,34 @@ export type MorphingDialogContainerProps = {
 };
 
 function MorphingDialogContainer({ children }: MorphingDialogContainerProps) {
-  const { isOpen, uniqueId } = useMorphingDialog();
-  const [mounted, setMounted] = useState(false);
+  const {
+    isOpen,
+    uniqueId,
+    portalActive,
+    handleExitComplete,
+    layoutAnimationEnabled,
+  } = useMorphingDialog();
 
-  useEffect(() => {
-    // Schedule state update for next tick to avoid synchronous update warning
-    const timer = setTimeout(() => setMounted(true), 0);
-    return () => {
-      clearTimeout(timer);
-      setMounted(false);
-    };
-  }, []);
-
-  if (!mounted) return null;
+  // 懒挂载 Portal：未打开的卡片不再通过 setTimeout(0) 二次渲染并创建空的 document.body Portal
+  if ((!isOpen && !portalActive) || typeof document === 'undefined') {
+    return null;
+  }
 
   return createPortal(
-    <AnimatePresence initial={false} mode='sync'>
+    <AnimatePresence
+      initial={!layoutAnimationEnabled}
+      mode='sync'
+      onExitComplete={handleExitComplete}
+    >
       {isOpen && (
         <>
           <motion.div
             key={`backdrop-${uniqueId}`}
-            className='fixed inset-0 h-full w-full bg-white/40 backdrop-blur-xs dark:bg-black/40 z-50'
+            className='fixed inset-0 h-full w-full bg-black/45 md:bg-white/40 md:backdrop-blur-xs md:dark:bg-black/40 z-50'
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
           />
           <div className='fixed inset-0 z-50 flex items-center justify-center'>
             {children}
@@ -363,10 +491,23 @@ function MorphingDialogTitle({
   className,
   style,
 }: MorphingDialogTitleProps) {
-  const { uniqueId } = useMorphingDialog();
+  const { uniqueId, layoutAnimationEnabled } = useMorphingDialog();
+
+  if (!layoutAnimationEnabled) {
+    return (
+      <div
+        id={`motion-ui-morphing-dialog-title-${uniqueId}`}
+        className={className}
+        style={style}
+      >
+        {children}
+      </div>
+    );
+  }
 
   return (
     <motion.div
+      id={`motion-ui-morphing-dialog-title-${uniqueId}`}
       layoutId={`dialog-title-container-${uniqueId}`}
       className={className}
       style={style}
@@ -388,7 +529,15 @@ function MorphingDialogSubtitle({
   className,
   style,
 }: MorphingDialogSubtitleProps) {
-  const { uniqueId } = useMorphingDialog();
+  const { uniqueId, layoutAnimationEnabled } = useMorphingDialog();
+
+  if (!layoutAnimationEnabled) {
+    return (
+      <div className={className} style={style}>
+        {children}
+      </div>
+    );
+  }
 
   return (
     <motion.div
@@ -418,13 +567,24 @@ function MorphingDialogDescription({
   variants,
   disableLayoutAnimation,
 }: MorphingDialogDescriptionProps) {
-  const { uniqueId } = useMorphingDialog();
+  const { uniqueId, layoutAnimationEnabled } = useMorphingDialog();
+
+  if (!layoutAnimationEnabled && !variants) {
+    return (
+      <div
+        className={className}
+        id={`motion-ui-morphing-dialog-description-${uniqueId}`}
+      >
+        {children}
+      </div>
+    );
+  }
 
   return (
     <motion.div
       key={`dialog-description-${uniqueId}`}
       layoutId={
-        disableLayoutAnimation
+        disableLayoutAnimation || !layoutAnimationEnabled
           ? undefined
           : `dialog-description-content-${uniqueId}`
       }
@@ -433,7 +593,7 @@ function MorphingDialogDescription({
       initial='initial'
       animate='animate'
       exit='exit'
-      id={`dialog-description-${uniqueId}`}
+      id={`motion-ui-morphing-dialog-description-${uniqueId}`}
     >
       {children}
     </motion.div>
@@ -453,14 +613,14 @@ function MorphingDialogImage({
   className,
   style,
 }: MorphingDialogImageProps) {
-  const { uniqueId } = useMorphingDialog();
+  const { uniqueId, layoutAnimationEnabled } = useMorphingDialog();
 
   return (
     <motion.img
       src={src}
       alt={alt}
       className={cn(className)}
-      layoutId={`dialog-img-${uniqueId}`}
+      layoutId={layoutAnimationEnabled ? `dialog-img-${uniqueId}` : undefined}
       style={style}
     />
   );

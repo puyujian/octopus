@@ -17,34 +17,39 @@ function tabFromJump(target: JumpTarget | undefined): ChannelTab | null {
     return null;
 }
 
-function readInitialTab(): ChannelTab {
-    const fromJump = tabFromJump(useJumpStore.getState().pending?.target);
-    if (fromJump) return fromJump;
-
-    if (typeof window === 'undefined') return 'site';
-    try {
-        const stored = window.sessionStorage.getItem(STORAGE_KEY);
-        return stored === 'manual' ? 'manual' : 'site';
-    } catch {
-        return 'site';
-    }
-}
-
 type ChannelTabState = {
     activeTab: ChannelTab;
+    hydrated: boolean;
     setActiveTab: (tab: ChannelTab) => void;
+    hydrateTab: () => void;
 };
 
-export const useChannelTabStore = create<ChannelTabState>((set) => ({
-    activeTab: readInitialTab(),
+// 首帧固定 'site' 保证 SSR 与客户端 hydration 一致，挂载后再恢复 sessionStorage / pending jump
+export const useChannelTabStore = create<ChannelTabState>((set, get) => ({
+    activeTab: 'site',
+    hydrated: false,
     setActiveTab: (tab) => {
-        set({ activeTab: tab });
+        set({ activeTab: tab, hydrated: true });
         if (typeof window !== 'undefined') {
             try {
                 window.sessionStorage.setItem(STORAGE_KEY, tab);
             } catch {
                 // ignore (private mode, disabled storage)
             }
+        }
+    },
+    hydrateTab: () => {
+        if (get().hydrated || typeof window === 'undefined') return;
+        const fromJump = tabFromJump(useJumpStore.getState().pending?.target);
+        if (fromJump) {
+            set({ activeTab: fromJump, hydrated: true });
+            return;
+        }
+        try {
+            const stored = window.sessionStorage.getItem(STORAGE_KEY);
+            set({ activeTab: stored === 'manual' ? 'manual' : 'site', hydrated: true });
+        } catch {
+            set({ hydrated: true });
         }
     },
 }));

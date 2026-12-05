@@ -1,10 +1,12 @@
 'use client';
 
 import { motion } from 'motion/react';
+import { cn } from '@/lib/utils';
 
 interface LogoProps {
     size?: number | string;
     animate?: boolean;
+    className?: string;
 }
 
 const LOGO_DRAW_DURATION_S = 0.8;
@@ -23,7 +25,7 @@ export const LOGO_DRAW_END_MS = Math.round(
     ((paths.length - 1) * LOGO_STAGGER_S + LOGO_DRAW_DURATION_S) * 1000
 );
 
-export default function Logo({ size = 48, animate = false }: LogoProps) {
+export default function Logo({ size = 48, animate = false, className }: LogoProps) {
     const sizeValue = size === '100%' ? '100%' : size;
 
     if (animate) {
@@ -40,7 +42,7 @@ export default function Logo({ size = 48, animate = false }: LogoProps) {
                 xmlns="http://www.w3.org/2000/svg"
                 width={sizeValue}
                 height={sizeValue}
-                className="text-primary"
+                className={cn("text-primary", className)}
             >
                 <motion.g
                     initial={{ opacity: 1 }}
@@ -102,12 +104,12 @@ export default function Logo({ size = 48, animate = false }: LogoProps) {
     }
 
     return (
-        <motion.svg
+        <svg
             viewBox="0 0 100 100"
             xmlns="http://www.w3.org/2000/svg"
             width={sizeValue}
             height={sizeValue}
-            className="text-primary"
+            className={cn("text-primary", className)}
         >
             {paths.map((d, index) => (
                 <path
@@ -119,6 +121,6 @@ export default function Logo({ size = 48, animate = false }: LogoProps) {
                     strokeLinecap="round"
                 />
             ))}
-        </motion.svg>
+        </svg>
     );
 }

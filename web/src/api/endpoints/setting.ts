@@ -65,10 +65,11 @@ export const SettingKey = {
 export function useSettingList() {
     return useQuery({
         queryKey: ['settings', 'list'],
-        queryFn: async () => {
-            return apiClient.get<Setting[]>('/api/v1/setting/list');
+        queryFn: async ({ signal }) => {
+            return apiClient.get<Setting[]>('/api/v1/setting/list', undefined, { signal });
         },
-        refetchInterval: 30000,
+        staleTime: 5 * 60 * 1000,
+        refetchOnWindowFocus: true,
     });
 }
 
@@ -287,11 +288,12 @@ export function useTriggerWebDAVBackup() {
 export function useWebDAVBackupList(enabled = true) {
     return useQuery({
         queryKey: ['webdav-backups'],
-        queryFn: async () => {
-            return apiClient.get<WebDAVBackupInfo[]>('/api/v1/webdav-backup/list');
+        queryFn: async ({ signal }) => {
+            return apiClient.get<WebDAVBackupInfo[]>('/api/v1/webdav-backup/list', undefined, { signal });
         },
         enabled,
-        refetchInterval: 30000,
+        staleTime: 60 * 1000,
+        refetchOnWindowFocus: true,
     });
 }
 

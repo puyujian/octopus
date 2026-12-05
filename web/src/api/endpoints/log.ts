@@ -1,4 +1,3 @@
-import type { InfiniteData } from '@tanstack/react-query';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient, API_BASE_URL } from '../client';
 import { logger } from '@/lib/logger';
@@ -125,6 +124,9 @@ export interface UseLogsOptions {
     mode?: 'stream' | 'paged';
 }
 
+const MAX_LIVE_LOGS = 500;
+const SSE_BATCH_FLUSH_MS = 150;
+
 const logFiltersKey = (filters?: UseLogsOptions['filters']) => ({
     start_time: filters?.start_time ?? null,
     end_time: filters?.end_time ?? null,
@@ -163,7 +165,7 @@ export function useLogPage(params: LogListParams) {
 
     return useQuery({
         queryKey: ['logs', 'page', pageSize, page, filters],
-        queryFn: async (): Promise<LogPageResponse> => {
+        queryFn: async ({ signal }): Promise<LogPageResponse> => {
             const search = new URLSearchParams();
             search.set('page', String(page));
             search.set('page_size', String(pageSize));
@@ -172,6 +174,8 @@ export function useLogPage(params: LogListParams) {
             appendLogListParams(search, params);
             const result = await apiClient.get<{ logs: RelayLog[] | null; total: number; has_more?: boolean; next_cursor?: LogCursor | null; warning?: string; search_mode?: string } | null>(
                 `/api/v1/log/list?${search.toString()}`,
+                undefined,
+                { signal },
             );
             return {
                 logs: result?.logs ?? [],
@@ -190,42 +194,99 @@ export function useLogPage(params: LogListParams) {
     });
 }
 
-/**
- * 清空日志 Hook
- * 
- * @example
- * const clearLogs = useClearLogs();
- * 
- * clearLogs.mutate();
- */
 export async function getLogDetail(id: number): Promise<RelayLog> {
     return apiClient.get<RelayLog>(`/api/v1/log/${id}`);
 }
 
+const SITE_ACTION_TARGETS_STORE_KEY = ['logs', 'site-action-targets', 'store'] as const;
+
+/**
+ * 增量拉取日志对应的站点操作目标：
+ * 只向后端请求尚未缓存的新增日志 ID 并合并到 React Query 累积缓存中，
+ * 避免实时日志流每新增一条就全量重复请求全部已加载 ID。
+ */
 export function useLogSiteActionTargets(ids: number[], enabled = true) {
-    const stableIds = useMemo(() => Array.from(new Set(ids.filter((id) => id > 0))).sort((a, b) => a - b), [ids]);
-    return useQuery({
-        queryKey: ['logs', 'site-action-targets', stableIds],
-        queryFn: async () => {
-            if (stableIds.length === 0) return {} as Record<number, LogSiteActionTargets>;
+    const queryClient = useQueryClient();
+
+    const storeQuery = useQuery<Record<number, LogSiteActionTargets | null>>({
+        queryKey: SITE_ACTION_TARGETS_STORE_KEY,
+        queryFn: () => ({}),
+        initialData: () => ({}),
+        staleTime: Infinity,
+        refetchOnWindowFocus: false,
+        refetchOnMount: false,
+    });
+
+    const stableIds = useMemo(
+        () => Array.from(new Set(ids.filter((id) => id > 0))).sort((a, b) => a - b),
+        [ids],
+    );
+
+    const store = storeQuery.data;
+    const missingIds = useMemo(() => {
+        if (!enabled) return [] as number[];
+        return stableIds.filter((id) => !Object.prototype.hasOwnProperty.call(store, id));
+    }, [stableIds, enabled, store]);
+
+    const deltaQuery = useQuery({
+        queryKey: ['logs', 'site-action-targets', 'delta', missingIds],
+        queryFn: async ({ signal }) => {
+            if (missingIds.length === 0) return {} as Record<number, LogSiteActionTargets>;
             const chunkSize = 100;
             const chunks: number[][] = [];
-            for (let i = 0; i < stableIds.length; i += chunkSize) {
-                chunks.push(stableIds.slice(i, i + chunkSize));
+            for (let i = 0; i < missingIds.length; i += chunkSize) {
+                chunks.push(missingIds.slice(i, i + chunkSize));
             }
             const results = await Promise.all(
                 chunks.map((chunk) =>
                     apiClient.get<Record<number, LogSiteActionTargets>>(
                         `/api/v1/log/site-action-targets?ids=${chunk.join(',')}`,
+                        undefined,
+                        { signal },
                     ),
                 ),
             );
-            return Object.assign({}, ...results) as Record<number, LogSiteActionTargets>;
+            const merged = Object.assign({}, ...results) as Record<number, LogSiteActionTargets>;
+            queryClient.setQueryData<Record<number, LogSiteActionTargets | null>>(
+                SITE_ACTION_TARGETS_STORE_KEY,
+                (prev = {}) => {
+                    const next: Record<number, LogSiteActionTargets | null> = { ...prev };
+                    for (const id of missingIds) {
+                        next[id] = merged[id] ?? null;
+                    }
+                    const keys = Object.keys(next);
+                    if (keys.length > 2000) {
+                        const keep = new Set(stableIds.map(String));
+                        for (const k of keys) {
+                            if (!keep.has(k)) delete next[Number(k)];
+                        }
+                    }
+                    return next;
+                },
+            );
+            return merged;
         },
-        enabled: enabled && stableIds.length > 0,
-        staleTime: 30000,
+        enabled: enabled && missingIds.length > 0,
+        staleTime: 0,
+        gcTime: 0,
         refetchOnWindowFocus: false,
     });
+
+    const data = useMemo(() => {
+        const next: Record<number, LogSiteActionTargets> = {};
+        for (const id of stableIds) {
+            const val = store[id];
+            if (val) next[id] = val;
+        }
+        return next;
+    }, [stableIds, store]);
+
+    return {
+        data,
+        isLoading: deltaQuery.isLoading,
+        isFetching: deltaQuery.isFetching,
+        error: deltaQuery.error,
+    };
 }
 
 export function useCancelLogRequest() {
@@ -251,20 +312,15 @@ export function useClearLogs() {
     });
 }
 
-const logsInfiniteQueryKey = (pageSize: number, filters?: UseLogsOptions['filters']) => ['logs', 'infinite', pageSize, logFiltersKey(filters)] as const;
+const logsInfiniteQueryKey = (pageSize: number, filters?: UseLogsOptions['filters']) =>
+    ['logs', 'infinite', pageSize, logFiltersKey(filters)] as const;
 
 /**
  * 日志管理 Hook
- * 整合初始加载、SSE 实时推送、滚动加载更多
- * 
- * @example
- * const { logs, isConnected, hasMore, isLoadingMore, loadMore, clear } = useLogs();
- * 
- * // logs 自动包含历史日志和实时日志，按时间倒序
- * logs.forEach(log => console.log(log.request_model_name));
- * 
- * // 滚动到底部时加载更多
- * if (hasMore && !isLoadingMore) loadMore();
+ * 实时层（SSE liveLogs 批量缓冲）与分页历史层（useInfiniteQuery）解耦合并：
+ * - 不在 setQueryData 中触发 invalidateQueries 副作用
+ * - 不截断分页页数组导致 next_cursor 翻页空洞
+ * - 高频 SSE 消息按 150ms 批处理合并，减少重渲染
  */
 export function useLogs(options: UseLogsOptions = {}) {
     const { pageSize = 20, filters, mode = 'stream' } = options;
@@ -272,17 +328,24 @@ export function useLogs(options: UseLogsOptions = {}) {
 
     const [isConnected, setIsConnected] = useState(false);
     const [activeLogs, setActiveLogs] = useState<RelayLog[]>([]);
+    const [liveState, setLiveState] = useState<{ scope: string; items: RelayLog[] }>({ scope: '', items: [] });
     const [error, setError] = useState<Error | null>(null);
     const eventSourceRef = useRef<EventSource | null>(null);
 
     const queryClient = useQueryClient();
+    const filtersSignature = useMemo(() => JSON.stringify(logFiltersKey(filters)), [filters]);
+    const liveScope = `${streamEnabled}:${pageSize}:${filtersSignature}`;
+    const liveLogs = useMemo(
+        () => (liveState.scope === liveScope ? liveState.items : []),
+        [liveState, liveScope],
+    );
 
     type CursorPage = { logs: RelayLog[]; next_cursor?: LogCursor | null; has_more: boolean; warning?: string; search_mode?: string };
 
     const logsQuery = useInfiniteQuery({
         queryKey: logsInfiniteQueryKey(pageSize, filters),
         initialPageParam: null as LogCursor | null,
-        queryFn: async ({ pageParam }) => {
+        queryFn: async ({ pageParam, signal }) => {
             const params = new URLSearchParams();
             params.set('limit', String(pageSize));
             params.set('with_total', 'false');
@@ -295,6 +358,8 @@ export function useLogs(options: UseLogsOptions = {}) {
             appendLogListParams(params, filters);
             const result = await apiClient.get<{ logs: RelayLog[] | null; has_more?: boolean; next_cursor?: LogCursor | null; warning?: string; search_mode?: string } | null>(
                 `/api/v1/log/list?${params.toString()}`,
+                undefined,
+                { signal },
             );
             return {
                 logs: result?.logs ?? [],
@@ -310,13 +375,21 @@ export function useLogs(options: UseLogsOptions = {}) {
         },
         staleTime: 0,
         refetchOnMount: 'always',
-        refetchOnWindowFocus: streamEnabled,
+        refetchOnWindowFocus: false,
     });
 
     const logs = useMemo(() => {
         const pages = logsQuery.data?.pages ?? [];
         const seen = new Set<number>();
         const merged: RelayLog[] = [];
+
+        if (streamEnabled) {
+            for (const log of liveLogs) {
+                if (seen.has(log.id)) continue;
+                seen.add(log.id);
+                merged.push(log);
+            }
+        }
 
         for (const page of pages) {
             for (const log of page.logs) {
@@ -326,9 +399,9 @@ export function useLogs(options: UseLogsOptions = {}) {
             }
         }
 
-        merged.sort((a, b) => b.time - a.time);
+        merged.sort((a, b) => b.time - a.time || b.id - a.id);
         return merged;
-    }, [logsQuery.data]);
+    }, [logsQuery.data, liveLogs, streamEnabled]);
 
     const loadMore = useCallback(async () => {
         if (!logsQuery.hasNextPage) return;
@@ -350,7 +423,46 @@ export function useLogs(options: UseLogsOptions = {}) {
 
         let cancelled = false;
         let retryTimer: ReturnType<typeof setTimeout> | null = null;
+        let flushTimer: ReturnType<typeof setTimeout> | null = null;
         let retryAttempt = 0;
+        const pendingLogs: RelayLog[] = [];
+
+        const flushPendingLogs = () => {
+            flushTimer = null;
+            if (cancelled || pendingLogs.length === 0) return;
+            const batch = pendingLogs.splice(0, pendingLogs.length);
+            const batchIds = new Set(batch.map((item) => item.id));
+
+            setActiveLogs((active) => {
+                if (active.length === 0) return active;
+                const filtered = active.filter((item) => !batchIds.has(item.id));
+                return filtered.length === active.length ? active : filtered;
+            });
+
+            setLiveState((prev) => {
+                const prevItems = prev.scope === liveScope ? prev.items : [];
+                const next: RelayLog[] = [];
+                const seen = new Set<number>();
+                for (let i = batch.length - 1; i >= 0; i -= 1) {
+                    const item = batch[i];
+                    if (seen.has(item.id)) continue;
+                    seen.add(item.id);
+                    next.push(item);
+                }
+                for (const item of prevItems) {
+                    if (seen.has(item.id)) continue;
+                    seen.add(item.id);
+                    next.push(item);
+                    if (next.length >= MAX_LIVE_LOGS) break;
+                }
+                return { scope: liveScope, items: next };
+            });
+        };
+
+        const scheduleFlush = () => {
+            if (flushTimer !== null) return;
+            flushTimer = setTimeout(flushPendingLogs, SSE_BATCH_FLUSH_MS);
+        };
 
         const scheduleReconnect = () => {
             if (cancelled) return;
@@ -364,10 +476,10 @@ export function useLogs(options: UseLogsOptions = {}) {
 
         const connect = async (isReconnect = false) => {
             try {
-                const { token } = await apiClient.get<{ token: string }>('/api/v1/log/stream-token');
+                const { token } = await apiClient.get<{ token: string }>('/api/v1/log/stream-token', undefined, { timeoutMs: 10000 });
                 if (cancelled) return;
 
-                const eventSource = new EventSource(`${API_BASE_URL}/api/v1/log/stream?token=${token}`);
+                const eventSource = new EventSource(`${API_BASE_URL}/api/v1/log/stream?token=${encodeURIComponent(token)}`);
                 eventSourceRef.current = eventSource;
 
                 eventSource.onopen = () => {
@@ -375,7 +487,7 @@ export function useLogs(options: UseLogsOptions = {}) {
                     setIsConnected(true);
                     setError(null);
                     if (isReconnect) {
-                        queryClient.invalidateQueries({ queryKey: logsInfiniteQueryKey(pageSize, filters) });
+                        queryClient.invalidateQueries({ queryKey: ['logs', 'infinite', pageSize] });
                     }
                 };
 
@@ -390,26 +502,8 @@ export function useLogs(options: UseLogsOptions = {}) {
                 eventSource.onmessage = (event) => {
                     try {
                         const log: RelayLog = JSON.parse(event.data);
-                        setActiveLogs((active) => active.filter((item) => item.id !== log.id));
-                        queryClient.setQueryData(
-                            logsInfiniteQueryKey(pageSize, filters),
-                            (old: InfiniteData<CursorPage, LogCursor | null> | undefined) => {
-                                if (!old) {
-                                    return { pages: [{ logs: [log], has_more: false, next_cursor: null }], pageParams: [null] };
-                                }
-
-                                const exists = old.pages.some((p) => p?.logs.some((x) => x.id === log.id));
-                                if (exists) return old;
-
-                                const firstPage = old.pages[0] ?? { logs: [], has_more: false, next_cursor: null };
-                                const prepended = [log, ...firstPage.logs];
-                                const nextFirstPage = { ...firstPage, logs: prepended.slice(0, pageSize) };
-                                if (prepended.length > pageSize && old.pages.length > 1) {
-                                    queryClient.invalidateQueries({ queryKey: logsInfiniteQueryKey(pageSize, filters) });
-                                }
-                                return { ...old, pages: [nextFirstPage, ...old.pages.slice(1)] };
-                            }
-                        );
+                        pendingLogs.push(log);
+                        scheduleFlush();
                     } catch (e) {
                         logger.error('解析日志数据失败:', e);
                     }
@@ -418,14 +512,14 @@ export function useLogs(options: UseLogsOptions = {}) {
                 eventSource.onerror = () => {
                     setIsConnected(false);
                     setActiveLogs([]);
-                    setError(new Error('SSE 连接断开'));
+                    setError(new Error('SSE_DISCONNECTED'));
                     eventSource.close();
                     eventSourceRef.current = null;
                     scheduleReconnect();
                 };
             } catch (e) {
                 if (cancelled) return;
-                setError(e instanceof Error ? e : new Error('获取 stream token 失败'));
+                setError(e instanceof Error ? e : new Error('SSE_TOKEN_FAILED'));
                 logger.error('获取 stream token 失败:', e);
                 scheduleReconnect();
             }
@@ -436,26 +530,35 @@ export function useLogs(options: UseLogsOptions = {}) {
         return () => {
             cancelled = true;
             if (retryTimer) clearTimeout(retryTimer);
+            if (flushTimer) clearTimeout(flushTimer);
             eventSourceRef.current?.close();
             eventSourceRef.current = null;
             setIsConnected(false);
             setActiveLogs([]);
+            setError(null);
         };
-    }, [pageSize, filters, queryClient, streamEnabled]);
+    }, [liveScope, pageSize, queryClient, streamEnabled]);
+
+    const refetch = useCallback(async () => {
+        setLiveState({ scope: liveScope, items: [] });
+        return logsQuery.refetch();
+    }, [liveScope, logsQuery]);
 
     const clear = useCallback(() => {
+        setLiveState({ scope: liveScope, items: [] });
         queryClient.removeQueries({ queryKey: logsInfiniteQueryKey(pageSize, filters) });
-    }, [pageSize, filters, queryClient]);
+    }, [liveScope, pageSize, filters, queryClient]);
 
     return {
         logs,
         activeLogs: streamEnabled ? activeLogs : [],
         isConnected: streamEnabled && isConnected,
         error: streamEnabled ? error : null,
+        queryError: logsQuery.error,
         hasMore: !!logsQuery.hasNextPage,
         isLoading: logsQuery.isLoading,
         isLoadingMore: logsQuery.isFetchingNextPage,
-        refetch: logsQuery.refetch,
+        refetch,
         isRefetching: logsQuery.isRefetching,
         loadMore,
         clear,

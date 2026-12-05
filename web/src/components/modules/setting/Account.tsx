@@ -76,9 +76,9 @@ export function SettingAccount() {
     };
 
     return (
-        <div className="min-w-0 overflow-hidden rounded-3xl border border-border bg-card p-6 space-y-6">
-            <h2 className="text-lg font-bold text-card-foreground flex items-center gap-2">
-                <User className="h-5 w-5" />
+        <div className="min-w-0 overflow-hidden rounded-2xl sm:rounded-3xl border border-border bg-card p-4 sm:p-6 space-y-5 sm:space-y-6">
+            <h2 className="text-base sm:text-lg font-bold text-card-foreground flex items-center gap-2">
+                <User className="h-5 w-5 shrink-0" />
                 {t('account.title')}
             </h2>
 
@@ -124,6 +124,7 @@ export function SettingAccount() {
                         />
                         <button
                             type="button"
+                            aria-label={showOldPassword ? 'Hide password' : 'Show password'}
                             onClick={() => setShowOldPassword(!showOldPassword)}
                             className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
                         >
@@ -140,6 +141,7 @@ export function SettingAccount() {
                         />
                         <button
                             type="button"
+                            aria-label={showNewPassword ? 'Hide password' : 'Show password'}
                             onClick={() => setShowNewPassword(!showNewPassword)}
                             className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
                         >
@@ -156,6 +158,7 @@ export function SettingAccount() {
                         />
                         <button
                             type="button"
+                            aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
                             onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                             className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
                         >

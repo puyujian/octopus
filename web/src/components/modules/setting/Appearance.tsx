@@ -12,20 +12,20 @@ export function SettingAppearance() {
     const { locale, setLocale } = useSettingStore();
 
     return (
-        <div className="rounded-3xl border border-border bg-card p-6 space-y-5">
-            <h2 className="text-lg font-bold text-card-foreground flex items-center gap-2">
-                <Sun className="h-5 w-5" />
+        <div className="rounded-2xl sm:rounded-3xl border border-border bg-card p-4 sm:p-6 space-y-4 sm:space-y-5">
+            <h2 className="text-base sm:text-lg font-bold text-card-foreground flex items-center gap-2">
+                <Sun className="h-5 w-5 shrink-0" />
                 {t('appearance')}
             </h2>
 
             {/* 主题 */}
-            <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                    {theme === 'dark' ? <Moon className="h-5 w-5 text-muted-foreground" /> : <Sun className="h-5 w-5 text-muted-foreground" />}
-                    <span className="text-sm font-medium">{t('theme.label')}</span>
+            <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+                    {theme === 'dark' ? <Moon className="h-5 w-5 shrink-0 text-muted-foreground" /> : <Sun className="h-5 w-5 shrink-0 text-muted-foreground" />}
+                    <span className="truncate text-sm font-medium">{t('theme.label')}</span>
                 </div>
                 <Select value={theme} onValueChange={setTheme}>
-                    <SelectTrigger className="w-36 rounded-xl">
+                    <SelectTrigger className="w-32 sm:w-36 shrink-0 rounded-xl">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="rounded-xl">
@@ -46,13 +46,13 @@ export function SettingAppearance() {
             </div>
 
             {/* 语言 */}
-            <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                    <Languages className="h-5 w-5 text-muted-foreground" />
-                    <span className="text-sm font-medium">{t('language.label')}</span>
+            <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+                    <Languages className="h-5 w-5 shrink-0 text-muted-foreground" />
+                    <span className="truncate text-sm font-medium">{t('language.label')}</span>
                 </div>
                 <Select value={locale} onValueChange={(v) => setLocale(v as Locale)}>
-                    <SelectTrigger className="w-36 rounded-xl">
+                    <SelectTrigger className="w-32 sm:w-36 shrink-0 rounded-xl">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="rounded-xl">

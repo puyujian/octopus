@@ -180,6 +180,7 @@ export function ProxyPoolDialog() {
     const deleteProxy = useDeleteProxyConfiguration();
     const testProxy = useTestProxyConfiguration();
     const [form, setForm] = useState<FormState>(emptyForm);
+    const [mobileTab, setMobileTab] = useState<'list' | 'form'>('list');
     const [query, setQuery] = useState('');
     const [testURL, setTestURL] = useState(DEFAULT_TEST_URL);
     const [testingKey, setTestingKey] = useState<string | null>(null);
@@ -277,6 +278,7 @@ export function ProxyPoolDialog() {
                 onSuccess: () => {
                     toast.success(t('updated'));
                     resetForm();
+                    setMobileTab('list');
                 },
                 onError: (err) => toast.error(errorMessage(err, t('operationFailed'))),
             });
@@ -286,6 +288,7 @@ export function ProxyPoolDialog() {
             onSuccess: () => {
                 toast.success(t('created'));
                 resetForm();
+                setMobileTab('list');
             },
             onError: (err) => toast.error(errorMessage(err, t('operationFailed'))),
         });
@@ -338,26 +341,62 @@ export function ProxyPoolDialog() {
     }, [isOpen, focusedProxyId, filteredProxies.length, clearFocus]);
 
     return (
-        <Dialog open={isOpen} onOpenChange={setOpen}>
-            <DialogContent className="max-h-[90vh] overflow-hidden rounded-3xl p-0 sm:max-w-5xl">
-                <div className="grid max-h-[90vh] min-h-[620px] grid-cols-1 overflow-hidden md:grid-cols-[1.1fr_0.9fr]">
-                    <section className="flex min-h-0 flex-col border-b md:border-b-0 md:border-r">
-                        <DialogHeader className="shrink-0 p-6 pb-3">
+        <Dialog open={isOpen} onOpenChange={(nextOpen) => {
+            setOpen(nextOpen);
+            if (!nextOpen) setMobileTab('list');
+        }}>
+            <DialogContent className="flex h-[100dvh] max-h-none w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0 md:h-auto md:max-h-[90vh] md:w-full md:max-w-5xl md:rounded-3xl md:border">
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:grid md:max-h-[90vh] md:min-h-[620px] md:grid-cols-[1.1fr_0.9fr]">
+                    {/* 移动端顶部视图切换条 */}
+                    <div className="shrink-0 border-b border-border/60 px-4 pt-[calc(0.875rem+env(safe-area-inset-top))] pb-3 md:hidden">
+                        <div className="flex items-center gap-2 pr-8 text-lg font-semibold">
+                            <Network className="size-4.5 shrink-0" />
+                            <span className="truncate">{t('title')}</span>
+                        </div>
+                        <div className="mt-2.5 grid grid-cols-2 rounded-xl bg-muted/70 p-1 text-xs font-medium">
+                            <button
+                                type="button"
+                                onClick={() => setMobileTab('list')}
+                                className={cn(
+                                    'rounded-lg py-1.5 transition-colors',
+                                    mobileTab === 'list' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground',
+                                )}
+                            >
+                                {t('title')} ({proxies.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setMobileTab('form')}
+                                className={cn(
+                                    'rounded-lg py-1.5 transition-colors',
+                                    mobileTab === 'form' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground',
+                                )}
+                            >
+                                {editing ? t('formTitleEdit') : t('formTitleCreate')}
+                            </button>
+                        </div>
+                    </div>
+
+                    <section className={cn(
+                        'min-h-0 flex-1 flex-col md:flex md:border-r',
+                        mobileTab === 'list' ? 'flex' : 'hidden',
+                    )}>
+                        <DialogHeader className="hidden shrink-0 p-6 pb-3 md:flex">
                             <DialogTitle className="flex items-center gap-2 text-2xl">
                                 <Network className="size-5" />
                                 {t('title')}
                             </DialogTitle>
                             <DialogDescription>{t('description')}</DialogDescription>
                         </DialogHeader>
-                        <div className="shrink-0 px-6 pb-3">
+                        <div className="shrink-0 px-4 pt-3 pb-3 md:px-6 md:pt-0">
                             <Input
                                 value={query}
                                 onChange={(event) => setQuery(event.target.value)}
                                 placeholder={t('searchPlaceholder')}
-                                className="rounded-xl"
+                                className="rounded-xl text-base md:text-sm"
                             />
                         </div>
-                        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-6 pb-6">
+                        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-y-contain px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:px-6 md:pb-6">
                             {isLoading ? (
                                 <div className="rounded-2xl border bg-muted/30 p-4 text-sm text-muted-foreground">{t('loading')}</div>
                             ) : error ? (
@@ -369,14 +408,14 @@ export function ProxyPoolDialog() {
                                     key={proxy.id}
                                     ref={(node) => setProxyArticleRef(proxy.id, node)}
                                     className={cn(
-                                        "rounded-2xl border bg-card p-4 transition-colors",
+                                        "rounded-2xl border bg-card p-3.5 sm:p-4 transition-colors",
                                         focusedProxyId === proxy.id && "ring-2 ring-primary/35 ring-offset-2 ring-offset-background",
                                     )}
                                 >
-                                    <div className="flex items-start justify-between gap-3">
+                                    <div className="flex items-start justify-between gap-2.5 sm:gap-3">
                                         <div className="min-w-0 flex-1">
-                                            <div className="flex flex-wrap items-center gap-2">
-                                                <h3 className="truncate font-semibold">{proxy.name}</h3>
+                                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                                                <h3 className="truncate font-semibold text-sm sm:text-base">{proxy.name}</h3>
                                                 <Badge variant={proxy.enabled ? 'default' : 'secondary'}>
                                                     {proxy.enabled ? t('enabled') : t('disabled')}
                                                 </Badge>
@@ -390,16 +429,45 @@ export function ProxyPoolDialog() {
                                             <div className="mt-1 truncate font-mono text-xs text-muted-foreground" title={maskProxyURL(proxy.url)}>
                                                 {maskProxyURL(proxy.url)}
                                             </div>
-                                            {proxy.remark ? <p className="mt-2 text-xs text-muted-foreground">{proxy.remark}</p> : null}
+                                            {proxy.remark ? <p className="mt-1.5 text-xs text-muted-foreground">{proxy.remark}</p> : null}
                                         </div>
-                                        <div className="flex shrink-0 items-center gap-1">
-                                            <Button type="button" variant="ghost" size="icon-sm" className="rounded-xl" onClick={() => handleTest(proxy)} disabled={testingKey === `saved-${proxy.id}` || !proxy.enabled} title={proxy.enabled ? t('test') : t('disabled')}>
+                                        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon-sm"
+                                                className="rounded-xl"
+                                                aria-label={proxy.enabled ? t('test') : t('disabled')}
+                                                onClick={() => handleTest(proxy)}
+                                                disabled={testingKey === `saved-${proxy.id}` || !proxy.enabled}
+                                                title={proxy.enabled ? t('test') : t('disabled')}
+                                            >
                                                 <FlaskConical className={cn('size-4', testingKey === `saved-${proxy.id}` && 'animate-pulse')} />
                                             </Button>
-                                            <Button type="button" variant="ghost" size="icon-sm" className="rounded-xl" onClick={() => setForm(createFormFromProxy(proxy))} title={t('edit')}>
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon-sm"
+                                                className="rounded-xl"
+                                                aria-label={t('edit')}
+                                                onClick={() => {
+                                                    setForm(createFormFromProxy(proxy));
+                                                    setMobileTab('form');
+                                                }}
+                                                title={t('edit')}
+                                            >
                                                 <Pencil className="size-4" />
                                             </Button>
-                                            <Button type="button" variant="ghost" size="icon-sm" className="rounded-xl text-destructive hover:text-destructive" onClick={() => handleDelete(proxy)} disabled={deleteProxy.isPending || proxy.reference_count > 0} title={proxy.reference_count > 0 ? t('deleteBlocked') : t('delete')}>
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon-sm"
+                                                className="rounded-xl text-destructive hover:text-destructive"
+                                                aria-label={proxy.reference_count > 0 ? t('deleteBlocked') : t('delete')}
+                                                onClick={() => handleDelete(proxy)}
+                                                disabled={deleteProxy.isPending || proxy.reference_count > 0}
+                                                title={proxy.reference_count > 0 ? t('deleteBlocked') : t('delete')}
+                                            >
                                                 <Trash2 className="size-4" />
                                             </Button>
                                         </div>
@@ -409,13 +477,25 @@ export function ProxyPoolDialog() {
                         </div>
                     </section>
 
-                    <section className="flex min-h-0 flex-col overflow-y-auto p-6">
+                    <section className={cn(
+                        'min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:flex md:p-6',
+                        mobileTab === 'form' ? 'flex' : 'hidden',
+                    )}>
                         <div className="mb-4 flex items-center justify-between gap-3">
-                            <div>
-                                <h3 className="text-lg font-semibold">{editing ? t('formTitleEdit') : t('formTitleCreate')}</h3>
-                                <p className="text-sm text-muted-foreground">{t('formDescription')}</p>
+                            <div className="min-w-0">
+                                <h3 className="text-base sm:text-lg font-semibold">{editing ? t('formTitleEdit') : t('formTitleCreate')}</h3>
+                                <p className="text-xs sm:text-sm text-muted-foreground">{t('formDescription')}</p>
                             </div>
-                            <Button type="button" variant="outline" size="sm" className="rounded-xl" onClick={resetForm}>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="shrink-0 rounded-xl"
+                                onClick={() => {
+                                    resetForm();
+                                    setMobileTab('form');
+                                }}
+                            >
                                 <Plus className="size-4" />
                                 {t('new')}
                             </Button>
@@ -424,24 +504,24 @@ export function ProxyPoolDialog() {
                         <form onSubmit={submitForm} className="space-y-4">
                             <div className="space-y-2">
                                 <label className="text-sm font-medium">{t('name')}</label>
-                                <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} className="rounded-xl" required />
+                                <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} className="rounded-xl text-base md:text-sm" required />
                             </div>
                             <div className="space-y-2">
                                 <label className="text-sm font-medium">{t('url')}</label>
-                                <Input value={form.url} onChange={(event) => setForm({ ...form, url: event.target.value })} placeholder="socks5://127.0.0.1:1080" className="rounded-xl" required />
+                                <Input value={form.url} onChange={(event) => setForm({ ...form, url: event.target.value })} placeholder="socks5://127.0.0.1:1080" className="rounded-xl text-base md:text-sm" required />
                             </div>
                             <div className="space-y-2">
                                 <label className="text-sm font-medium">{t('remark')}</label>
-                                <Input value={form.remark} onChange={(event) => setForm({ ...form, remark: event.target.value })} className="rounded-xl" />
+                                <Input value={form.remark} onChange={(event) => setForm({ ...form, remark: event.target.value })} className="rounded-xl text-base md:text-sm" />
                             </div>
                             <label className="flex items-center justify-between rounded-xl border bg-muted/20 px-4 py-3">
                                 <span className="text-sm font-medium">{t('enabled')}</span>
                                 <Switch checked={form.enabled} onCheckedChange={(enabled) => setForm({ ...form, enabled })} />
                             </label>
 
-                            <div className="space-y-2 rounded-2xl border bg-muted/20 p-4">
+                            <div className="space-y-2 rounded-2xl border bg-muted/20 p-3.5 sm:p-4">
                                 <label className="text-sm font-medium">{t('testUrl')}</label>
-                                <Input value={testURL} onChange={(event) => setTestURL(event.target.value)} className="rounded-xl" />
+                                <Input value={testURL} onChange={(event) => setTestURL(event.target.value)} className="rounded-xl text-base md:text-sm" />
                                 <Button type="button" variant="outline" className="w-full rounded-xl" onClick={() => handleTest()} disabled={!form.url.trim() || testingKey === 'draft'}>
                                     <FlaskConical className={cn('size-4', testingKey === 'draft' && 'animate-pulse')} />
                                     {t('testDraft')}
@@ -456,7 +536,7 @@ export function ProxyPoolDialog() {
                 </div>
             </DialogContent>
             <Dialog open={!!referencesProxy} onOpenChange={(open) => !open && setReferencesProxy(null)}>
-                <DialogContent className="max-h-[85vh] overflow-hidden rounded-3xl sm:max-w-2xl">
+                <DialogContent className="max-h-[85dvh] w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl sm:rounded-3xl sm:max-w-2xl">
                     <DialogHeader>
                         <DialogTitle>{t('referencesTitle')}</DialogTitle>
                         <DialogDescription>

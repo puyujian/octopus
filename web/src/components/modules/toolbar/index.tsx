@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import {
     ArrowDownWideNarrow,
     ArrowDownZA,
@@ -9,13 +9,14 @@ import {
     Clock3,
     LayoutGrid,
     List,
+    Loader2,
     Network,
     Plus,
     RefreshCw,
     Search,
     SlidersHorizontal,
     WandSparkles,
-    X
+    X,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -28,15 +29,11 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useNavStore, type NavItem } from '@/components/modules/navbar';
-import { CreateDialogContent as ChannelCreateContent } from '@/components/modules/channel/Create';
-import { CreateDialogContent as GroupCreateContent } from '@/components/modules/group/Create';
-import { GroupAutoGroupDialogContent } from '@/components/modules/group/AutoGroupDialog';
-import { CreateDialogContent as ModelCreateContent } from '@/components/modules/model/Create';
 import { useSiteUIStore } from '@/components/modules/site/ui-store';
 import { useLogUIStore } from '@/components/modules/log/ui-store';
-import { LogFilterPopover } from '@/components/modules/log/FilterPopover';
 import { useProxyPoolDialogStore } from '@/components/modules/proxy-pool/dialog-store';
 import { useTranslations } from 'next-intl';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { useSearchStore } from './search-store';
 import { ToolbarMenu, type ToolbarAction } from './ToolbarMenu';
 import {
@@ -46,6 +43,30 @@ import {
     type ToolbarSortField,
     type ToolbarSortOrder,
 } from './view-options-store';
+
+const ChannelCreateContent = lazy(() =>
+    import('@/components/modules/channel/Create').then((m) => ({ default: m.CreateDialogContent }))
+);
+const GroupCreateContent = lazy(() =>
+    import('@/components/modules/group/Create').then((m) => ({ default: m.CreateDialogContent }))
+);
+const GroupAutoGroupDialogContent = lazy(() =>
+    import('@/components/modules/group/AutoGroupDialog').then((m) => ({ default: m.GroupAutoGroupDialogContent }))
+);
+const ModelCreateContent = lazy(() =>
+    import('@/components/modules/model/Create').then((m) => ({ default: m.CreateDialogContent }))
+);
+const LogFilterPopover = lazy(() =>
+    import('@/components/modules/log/FilterPopover').then((m) => ({ default: m.LogFilterPopover }))
+);
+
+function DialogLazyFallback() {
+    return (
+        <div className="flex items-center justify-center py-12">
+            <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        </div>
+    );
+}
 
 type CombinedSortOption = {
     value: `${ToolbarSortField}-${ToolbarSortOrder}`;
@@ -90,7 +111,8 @@ function CreateDialogContent({ activeItem }: { activeItem: ToolbarPage }) {
 export function Toolbar() {
     const t = useTranslations('toolbar');
     const tProxyPool = useTranslations('proxyPool');
-    const { activeItem } = useNavStore();
+    const isMobile = useIsMobile();
+    const activeItem = useNavStore((state) => state.activeItem);
     const toolbarItem = isToolbarPage(activeItem) ? activeItem : null;
     const searchTerm = useSearchStore((s) => (toolbarItem ? s.searchTerms[toolbarItem] || '' : ''));
     const setSearchTerm = useSearchStore((s) => s.setSearchTerm);
@@ -134,7 +156,6 @@ export function Toolbar() {
     const actions = useMemo((): ToolbarAction[] => {
         const result: ToolbarAction[] = [];
 
-        // 站点页面按钮
         if (toolbarItem === 'site') {
             result.push(
                 {
@@ -142,66 +163,62 @@ export function Toolbar() {
                     icon: <Network className="size-4" />,
                     label: tProxyPool('name'),
                     onClick: () => openProxyPool(),
-                    priority: 'large', // xl以上可见
+                    priority: 'large',
                 },
                 {
                     id: 'create-site',
                     icon: <Plus className="size-4" />,
-                    label: '新增站点',
+                    label: t('actions.createSite'),
                     onClick: requestOpenCreateSite,
-                    priority: 'desktop', // md以上可见
+                    priority: 'desktop',
                 }
             );
         }
 
-        // 渠道页面按钮
         if (toolbarItem === 'channel') {
             result.push({
                 id: 'create-channel',
                 icon: <Plus className="size-4" />,
-                label: '新增渠道',
+                label: t('actions.createChannel'),
                 onClick: () => setCreateDialogOpen(true),
                 priority: 'desktop',
             });
         }
 
-        // 分组页面按钮
         if (toolbarItem === 'group') {
             result.push(
                 {
                     id: 'auto-group',
                     icon: <WandSparkles className="size-4" />,
-                    label: '自动分组',
+                    label: t('actions.autoGroup'),
                     onClick: () => setAutoGroupDialogOpen(true),
                     priority: 'large',
                 },
                 {
                     id: 'create-group',
                     icon: <Plus className="size-4" />,
-                    label: '新增分组',
+                    label: t('actions.createGroup'),
                     onClick: () => setCreateDialogOpen(true),
                     priority: 'desktop',
                 }
             );
         }
 
-        // 模型页面按钮
         if (toolbarItem === 'model') {
             result.push({
                 id: 'create-model',
                 icon: <Plus className="size-4" />,
-                label: '新增模型',
+                label: t('actions.createModel'),
                 onClick: () => setCreateDialogOpen(true),
                 priority: 'desktop',
             });
         }
 
-        // 日志页面按钮
         if (toolbarItem === 'log') {
             result.push({
                 id: 'refresh',
                 icon: <RefreshCw className={cn('size-4', isLogRefreshing && 'animate-spin')} />,
-                label: '刷新',
+                label: t('actions.refresh'),
                 onClick: requestLogRefresh,
                 disabled: isLogRefreshing,
                 priority: 'desktop',
@@ -215,297 +232,324 @@ export function Toolbar() {
         openProxyPool,
         requestOpenCreateSite,
         requestLogRefresh,
+        t,
         tProxyPool,
     ]);
 
     if (!toolbarItem) return null;
 
+    const runSiteGlobalAction = (action: () => void) => {
+        setViewOptionsOpen(false);
+        action();
+    };
+
     return (
         <>
-        <AnimatePresence mode="wait">
-            <motion.div
-                key="toolbar"
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.9 }}
-                transition={{ duration: 0.2 }}
-                className="flex items-center gap-2"
-            >
-                {/* 搜索框 - 始终可见 */}
-                <div className="relative h-9 w-9">
-                    {!searchExpanded ? (
-                        <motion.button
-                            layoutId="search-box"
-                            onClick={() => setExpandedSearchItem(toolbarItem)}
-                            className={buttonVariants({
-                                variant: 'ghost',
-                                size: 'icon',
-                                className:
-                                    'absolute inset-0 rounded-xl transition-none hover:bg-transparent text-muted-foreground hover:text-foreground',
-                            })}
-                        >
-                            <motion.span layout="position">
-                                <Search className="size-4 transition-colors duration-300" />
-                            </motion.span>
-                        </motion.button>
-                    ) : (
-                        <motion.div
-                            layoutId="search-box"
-                            className="absolute right-0 top-0 flex items-center gap-2 h-9 px-3 rounded-xl border"
-                            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                        >
-                            <motion.span layout="position">
-                                <Search className="size-4 text-muted-foreground shrink-0" />
-                            </motion.span>
-                            <input
-                                type="text"
-                                value={searchTerm}
-                                onChange={(e) => setSearchTerm(toolbarItem, e.target.value)}
-                                autoFocus
-                                className="w-20 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-                            />
-                            <button
-                                onClick={() => {
-                                    setSearchTerm(toolbarItem, '');
-                                    setExpandedSearchItem(null);
-                                }}
-                                className="p-0.5 rounded shrink-0 text-muted-foreground hover:text-foreground transition-colors"
-                            >
-                                <X className="size-3.5" />
-                            </button>
-                        </motion.div>
-                    )}
-                </div>
-
-                {/* 日志页面的筛选按钮 */}
-                {isLogToolbar && <LogFilterPopover />}
-
-                {/* 设置按钮 - 始终可见（除了日志页面） */}
-                {!isLogToolbar && (
-                    <Popover open={viewOptionsOpen} onOpenChange={setViewOptionsOpen}>
-                        <PopoverTrigger asChild>
-                            <button
+            <AnimatePresence mode={isMobile ? 'sync' : 'wait'} initial={false}>
+                <motion.div
+                    key="toolbar"
+                    initial={isMobile ? false : { opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={isMobile ? { opacity: 1 } : { opacity: 0, scale: 0.9 }}
+                    transition={{ duration: isMobile ? 0 : 0.2 }}
+                    className="flex items-center gap-1 md:gap-2"
+                >
+                    {/* 搜索框 - 移动端展开时覆盖整条顶栏第一行，桌面端右对齐展开 */}
+                    <div className="h-9 w-9 md:relative">
+                        {!searchExpanded ? (
+                            <motion.button
                                 type="button"
-                                aria-label={t('popover.ariaLabel')}
+                                layoutId={isMobile ? undefined : 'search-box'}
+                                aria-label={t('search')}
+                                title={t('search')}
+                                onClick={() => setExpandedSearchItem(toolbarItem)}
                                 className={buttonVariants({
                                     variant: 'ghost',
                                     size: 'icon',
                                     className:
-                                        'rounded-xl transition-none hover:bg-transparent text-muted-foreground hover:text-foreground',
+                                        'relative h-9 w-9 rounded-xl transition-none hover:bg-transparent text-muted-foreground hover:text-foreground',
                                 })}
                             >
-                                <SlidersHorizontal className="size-4 transition-colors duration-300" />
-                            </button>
-                        </PopoverTrigger>
-                        <PopoverContent
-                            align="center"
-                            side="bottom"
-                            sideOffset={8}
-                            className="w-64 rounded-2xl border border-border/60 bg-card p-3 shadow-xl"
-                        >
-                            <div className="grid gap-3">
-                                {showLayoutOptions && (
-                                    <div className="grid gap-2">
-                                        <p className="text-xs font-medium text-muted-foreground">
-                                            {t('popover.layout')}
-                                        </p>
-                                        <div className="grid grid-cols-2 gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={() => setLayout(toolbarItem, 'grid')}
-                                                className={cn(
-                                                    'h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors',
-                                                    layout === 'grid'
-                                                        ? 'border-primary/30 bg-primary text-primary-foreground'
-                                                        : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
-                                                )}
-                                            >
-                                                <LayoutGrid className="size-3.5" />
-                                                {t('popover.grid')}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => setLayout(toolbarItem, 'list')}
-                                                className={cn(
-                                                    'h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors',
-                                                    layout === 'list'
-                                                        ? 'border-primary/30 bg-primary text-primary-foreground'
-                                                        : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
-                                                )}
-                                            >
-                                                <List className="size-3.5" />
-                                                {t('popover.list')}
-                                            </button>
-                                        </div>
-                                    </div>
+                                <motion.span layout={isMobile ? false : 'position'}>
+                                    <Search className="size-4 transition-colors duration-300" />
+                                </motion.span>
+                                {searchTerm.trim().length > 0 && (
+                                    <span className="pointer-events-none absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary" />
                                 )}
+                            </motion.button>
+                        ) : (
+                            <motion.div
+                                layoutId={isMobile ? undefined : 'search-box'}
+                                className="absolute inset-x-0 top-[calc(0.5rem+env(safe-area-inset-top))] z-30 flex h-11 items-center gap-2 rounded-xl border border-border bg-background/95 px-3 shadow-md backdrop-blur-md md:inset-x-auto md:right-0 md:top-0 md:h-9 md:shadow-sm"
+                                transition={isMobile ? { duration: 0 } : { type: 'spring', stiffness: 400, damping: 30 }}
+                            >
+                                <motion.span layout={isMobile ? false : 'position'}>
+                                    <Search className="size-4 text-muted-foreground shrink-0" />
+                                </motion.span>
+                                <input
+                                    type="text"
+                                    aria-label={t('search')}
+                                    placeholder={t('searchPlaceholder')}
+                                    value={searchTerm}
+                                    onChange={(e) => setSearchTerm(toolbarItem, e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Escape') {
+                                            setSearchTerm(toolbarItem, '');
+                                            setExpandedSearchItem(null);
+                                        }
+                                    }}
+                                    autoFocus
+                                    className="min-w-0 flex-1 bg-transparent text-base md:w-48 md:flex-none md:text-sm outline-none placeholder:text-muted-foreground"
+                                />
+                                <button
+                                    type="button"
+                                    aria-label={t('clearSearch')}
+                                    onClick={() => {
+                                        setSearchTerm(toolbarItem, '');
+                                        setExpandedSearchItem(null);
+                                    }}
+                                    className="p-1 md:p-0.5 rounded shrink-0 text-muted-foreground hover:text-foreground transition-colors"
+                                >
+                                    <X className="size-4 md:size-3.5" />
+                                </button>
+                            </motion.div>
+                        )}
+                    </div>
 
-                                {showSortOptions && (
-                                    <div className="grid gap-2">
-                                        <p className="text-xs font-medium text-muted-foreground">
-                                            {t('popover.sort')}
-                                        </p>
-                                        {showSiteSortOptions ? (
+                    {/* 日志页面的筛选按钮（按需懒加载） */}
+                    {isLogToolbar && (
+                        <Suspense fallback={<div className="size-9" />}>
+                            <LogFilterPopover />
+                        </Suspense>
+                    )}
+
+                    {/* 视图与排序设置按钮 - 始终可见（除了日志页面） */}
+                    {!isLogToolbar && (
+                        <Popover open={viewOptionsOpen} onOpenChange={setViewOptionsOpen}>
+                            <PopoverTrigger asChild>
+                                <button
+                                    type="button"
+                                    aria-label={t('popover.ariaLabel')}
+                                    title={t('popover.ariaLabel')}
+                                    className={buttonVariants({
+                                        variant: 'ghost',
+                                        size: 'icon',
+                                        className:
+                                            'rounded-xl transition-none hover:bg-transparent text-muted-foreground hover:text-foreground',
+                                    })}
+                                >
+                                    <SlidersHorizontal className="size-4 transition-colors duration-300" />
+                                </button>
+                            </PopoverTrigger>
+                            <PopoverContent
+                                align="end"
+                                side="bottom"
+                                sideOffset={8}
+                                className="w-64 max-w-[calc(100vw-1rem)] rounded-2xl border border-border/60 bg-card p-3 shadow-xl"
+                            >
+                                <div className="grid gap-3">
+                                    {showLayoutOptions && (
+                                        <div className="grid gap-2">
+                                            <p className="text-xs font-medium text-muted-foreground">
+                                                {t('popover.layout')}
+                                            </p>
                                             <div className="grid grid-cols-2 gap-2">
-                                                {SITE_SORT_OPTIONS.map((option) => (
-                                                    <button
-                                                        key={option.value}
-                                                        type="button"
-                                                        onClick={() => {
-                                                            const active =
-                                                                sortField === option.field &&
-                                                                sortOrder === option.order;
-                                                            setSortConfig(
-                                                                'site',
-                                                                active ? 'default' : option.field,
-                                                                active ? 'asc' : option.order
-                                                            );
-                                                        }}
-                                                        className={cn(
-                                                            'h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors',
-                                                            sortField === option.field &&
-                                                                sortOrder === option.order
-                                                                ? 'border-primary/30 bg-primary text-primary-foreground'
-                                                                : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
-                                                        )}
-                                                    >
-                                                        {option.field === 'balance' ? (
-                                                            option.order === 'desc' ? (
-                                                                <ArrowDownWideNarrow className="size-3.5" />
-                                                            ) : (
-                                                                <ArrowUpNarrowWide className="size-3.5" />
-                                                            )
-                                                        ) : option.order === 'desc' ? (
-                                                            <ArrowDownZA className="size-3.5" />
-                                                        ) : (
-                                                            <ArrowUpAZ className="size-3.5" />
-                                                        )}
-                                                        {t(option.labelKey)}
-                                                    </button>
-                                                ))}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setLayout(toolbarItem, 'grid')}
+                                                    className={cn(
+                                                        'h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors',
+                                                        layout === 'grid'
+                                                            ? 'border-primary/30 bg-primary text-primary-foreground'
+                                                            : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
+                                                    )}
+                                                >
+                                                    <LayoutGrid className="size-3.5" />
+                                                    {t('popover.grid')}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setLayout(toolbarItem, 'list')}
+                                                    className={cn(
+                                                        'h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors',
+                                                        layout === 'list'
+                                                            ? 'border-primary/30 bg-primary text-primary-foreground'
+                                                            : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
+                                                    )}
+                                                >
+                                                    <List className="size-3.5" />
+                                                    {t('popover.list')}
+                                                </button>
                                             </div>
-                                        ) : showCombinedSortOptions ? (
-                                            <div className="grid grid-cols-2 gap-2">
-                                                {COMBINED_SORT_OPTIONS.map((option) => (
-                                                    <button
-                                                        key={option.value}
-                                                        type="button"
-                                                        onClick={() => {
-                                                            if (
-                                                                toolbarItem === 'channel' ||
-                                                                toolbarItem === 'group'
-                                                            ) {
+                                        </div>
+                                    )}
+
+                                    {showSortOptions && (
+                                        <div className="grid gap-2">
+                                            <p className="text-xs font-medium text-muted-foreground">
+                                                {t('popover.sort')}
+                                            </p>
+                                            {showSiteSortOptions ? (
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    {SITE_SORT_OPTIONS.map((option) => (
+                                                        <button
+                                                            key={option.value}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                const active =
+                                                                    sortField === option.field &&
+                                                                    sortOrder === option.order;
                                                                 setSortConfig(
-                                                                    toolbarItem,
-                                                                    option.field,
-                                                                    option.order
+                                                                    'site',
+                                                                    active ? 'default' : option.field,
+                                                                    active ? 'asc' : option.order
                                                                 );
-                                                            }
-                                                        }}
-                                                        className={cn(
-                                                            'h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors',
-                                                            sortField === option.field &&
-                                                                sortOrder === option.order
-                                                                ? 'border-primary/30 bg-primary text-primary-foreground'
-                                                                : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
-                                                        )}
-                                                    >
-                                                        {option.field === 'name' ? (
-                                                            option.order === 'desc' ? (
+                                                            }}
+                                                            className={cn(
+                                                                'h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors',
+                                                                sortField === option.field &&
+                                                                    sortOrder === option.order
+                                                                    ? 'border-primary/30 bg-primary text-primary-foreground'
+                                                                    : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
+                                                            )}
+                                                        >
+                                                            {option.field === 'balance' ? (
+                                                                option.order === 'desc' ? (
+                                                                    <ArrowDownWideNarrow className="size-3.5" />
+                                                                ) : (
+                                                                    <ArrowUpNarrowWide className="size-3.5" />
+                                                                )
+                                                            ) : option.order === 'desc' ? (
                                                                 <ArrowDownZA className="size-3.5" />
                                                             ) : (
                                                                 <ArrowUpAZ className="size-3.5" />
-                                                            )
-                                                        ) : (
-                                                            <Clock3 className="size-3.5" />
+                                                            )}
+                                                            {t(option.labelKey)}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            ) : showCombinedSortOptions ? (
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    {COMBINED_SORT_OPTIONS.map((option) => (
+                                                        <button
+                                                            key={option.value}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                if (
+                                                                    toolbarItem === 'channel' ||
+                                                                    toolbarItem === 'group'
+                                                                ) {
+                                                                    setSortConfig(
+                                                                        toolbarItem,
+                                                                        option.field,
+                                                                        option.order
+                                                                    );
+                                                                }
+                                                            }}
+                                                            className={cn(
+                                                                'h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors',
+                                                                sortField === option.field &&
+                                                                    sortOrder === option.order
+                                                                    ? 'border-primary/30 bg-primary text-primary-foreground'
+                                                                    : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
+                                                            )}
+                                                        >
+                                                            {option.field === 'name' ? (
+                                                                option.order === 'desc' ? (
+                                                                    <ArrowDownZA className="size-3.5" />
+                                                                ) : (
+                                                                    <ArrowUpAZ className="size-3.5" />
+                                                                )
+                                                            ) : (
+                                                                <Clock3 className="size-3.5" />
+                                                            )}
+                                                            {t(option.labelKey)}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            ) : (
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setSortOrder(toolbarItem, 'asc')}
+                                                        className={cn(
+                                                            'h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors',
+                                                            sortOrder === 'asc'
+                                                                ? 'border-primary/30 bg-primary text-primary-foreground'
+                                                                : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
                                                         )}
-                                                        {t(option.labelKey)}
+                                                    >
+                                                        <ArrowUpAZ className="size-3.5" />
+                                                        {t('popover.nameAsc')}
                                                     </button>
-                                                ))}
-                                            </div>
-                                        ) : (
-                                            <div className="grid grid-cols-2 gap-2">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setSortOrder(toolbarItem, 'asc')}
-                                                    className={cn(
-                                                        'h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors',
-                                                        sortOrder === 'asc'
-                                                            ? 'border-primary/30 bg-primary text-primary-foreground'
-                                                            : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
-                                                    )}
-                                                >
-                                                    <ArrowUpAZ className="size-3.5" />
-                                                    {t('popover.nameAsc')}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setSortOrder(toolbarItem, 'desc')}
-                                                    className={cn(
-                                                        'h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors',
-                                                        sortOrder === 'desc'
-                                                            ? 'border-primary/30 bg-primary text-primary-foreground'
-                                                            : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
-                                                    )}
-                                                >
-                                                    <ArrowDownZA className="size-3.5" />
-                                                    {t('popover.nameDesc')}
-                                                </button>
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-
-                                {/* 站点页面的全局操作 */}
-                                {toolbarItem === 'site' && (
-                                    <div className="grid gap-2">
-                                        <p className="text-xs font-medium text-muted-foreground">全局操作</p>
-                                        <div className="grid gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={requestOpenImportDialog}
-                                                className="h-8 rounded-lg border px-2 text-xs font-medium text-left transition-colors border-border bg-muted/20 text-foreground hover:bg-muted/30"
-                                            >
-                                                导入站点数据
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={requestSyncAll}
-                                                className="h-8 rounded-lg border px-2 text-xs font-medium text-left transition-colors border-border bg-muted/20 text-foreground hover:bg-muted/30"
-                                            >
-                                                全量同步
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={requestCheckinAll}
-                                                className="h-8 rounded-lg border px-2 text-xs font-medium text-left transition-colors border-border bg-muted/20 text-foreground hover:bg-muted/30"
-                                            >
-                                                全量签到
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={requestOpenArchivedDialog}
-                                                className="h-8 rounded-lg border px-2 text-xs font-medium text-left transition-colors border-border bg-muted/20 text-foreground hover:bg-muted/30"
-                                            >
-                                                归档站点
-                                            </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setSortOrder(toolbarItem, 'desc')}
+                                                        className={cn(
+                                                            'h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors',
+                                                            sortOrder === 'desc'
+                                                                ? 'border-primary/30 bg-primary text-primary-foreground'
+                                                                : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
+                                                        )}
+                                                    >
+                                                        <ArrowDownZA className="size-3.5" />
+                                                        {t('popover.nameDesc')}
+                                                    </button>
+                                                </div>
+                                            )}
                                         </div>
-                                    </div>
-                                )}
-                            </div>
-                        </PopoverContent>
-                    </Popover>
-                )}
+                                    )}
 
-                {/* 统一的工具按钮菜单（新增 + 按钮位于最右侧） */}
-                <ToolbarMenu actions={actions} />
-            </motion.div>
-        </AnimatePresence>
+                                    {/* 站点页面的全局操作（点击后自动收起 Popover） */}
+                                    {toolbarItem === 'site' && (
+                                        <div className="grid gap-2">
+                                            <p className="text-xs font-medium text-muted-foreground">
+                                                {t('siteGlobal.title')}
+                                            </p>
+                                            <div className="grid gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => runSiteGlobalAction(requestOpenImportDialog)}
+                                                    className="h-8 rounded-lg border px-2 text-xs font-medium text-left transition-colors border-border bg-muted/20 text-foreground hover:bg-muted/30"
+                                                >
+                                                    {t('siteGlobal.import')}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => runSiteGlobalAction(requestSyncAll)}
+                                                    className="h-8 rounded-lg border px-2 text-xs font-medium text-left transition-colors border-border bg-muted/20 text-foreground hover:bg-muted/30"
+                                                >
+                                                    {t('siteGlobal.syncAll')}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => runSiteGlobalAction(requestCheckinAll)}
+                                                    className="h-8 rounded-lg border px-2 text-xs font-medium text-left transition-colors border-border bg-muted/20 text-foreground hover:bg-muted/30"
+                                                >
+                                                    {t('siteGlobal.checkinAll')}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => runSiteGlobalAction(requestOpenArchivedDialog)}
+                                                    className="h-8 rounded-lg border px-2 text-xs font-medium text-left transition-colors border-border bg-muted/20 text-foreground hover:bg-muted/30"
+                                                >
+                                                    {t('siteGlobal.archived')}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </PopoverContent>
+                        </Popover>
+                    )}
 
-            {/* 对话框通过 portal 渲染，统一包在隐藏容器中（display:none 不参与 flex 布局），
-                避免其触发器外层 div 作为 flex 子项在工具栏右侧产生逐页不同的间隔 */}
+                    {/* 统一的工具按钮菜单（新增 + 按钮位于最右侧） */}
+                    <ToolbarMenu actions={actions} />
+                </motion.div>
+            </AnimatePresence>
+
+            {/* 对话框仅在打开时挂载对应的懒加载内容，防止首屏打入重型表单与依赖 */}
             <div className="hidden">
-                {/* 创建对话框 (channel/group/model) */}
                 {toolbarItem !== 'site' && toolbarItem !== 'log' && (
                     <MorphingDialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
                         <MorphingDialogTrigger>
@@ -514,21 +558,26 @@ export function Toolbar() {
                             </button>
                         </MorphingDialogTrigger>
                         <MorphingDialogContainer>
-                            <MorphingDialogContent className={cn(
-                                'relative w-screen max-w-full bg-card text-card-foreground px-4 py-3 sm:px-6 sm:py-4 rounded-2xl sm:rounded-3xl flex flex-col',
-                                toolbarItem === 'group'
-                                    ? 'h-auto max-h-[calc(100dvh-1rem)] overflow-y-auto overscroll-contain md:h-[calc(100vh-2rem)] md:max-h-none md:max-w-4xl md:overflow-hidden'
-                                    : toolbarItem === 'channel'
-                                      ? 'h-auto max-h-[calc(100dvh-1rem)] overflow-y-auto overscroll-contain md:max-w-2xl'
-                                      : 'h-[calc(100dvh-1rem)] overflow-hidden sm:h-[calc(100vh-2rem)] md:max-w-4xl',
-                            )}>
-                                <CreateDialogContent activeItem={toolbarItem} />
+                            <MorphingDialogContent
+                                className={cn(
+                                    'relative w-[calc(100vw-1rem)] sm:w-screen max-w-full bg-card text-card-foreground px-4 py-3 sm:px-6 sm:py-4 rounded-2xl sm:rounded-3xl flex flex-col',
+                                    toolbarItem === 'group'
+                                        ? 'h-auto max-h-[calc(100dvh-1rem)] overflow-y-auto overscroll-contain md:h-[calc(100vh-2rem)] md:max-h-none md:max-w-4xl md:overflow-hidden'
+                                        : toolbarItem === 'channel'
+                                          ? 'h-auto max-h-[calc(100dvh-1rem)] overflow-y-auto overscroll-contain md:max-w-2xl'
+                                          : 'h-[calc(100dvh-1rem)] overflow-hidden sm:h-[calc(100vh-2rem)] md:max-w-4xl',
+                                )}
+                            >
+                                {createDialogOpen && (
+                                    <Suspense fallback={<DialogLazyFallback />}>
+                                        <CreateDialogContent activeItem={toolbarItem} />
+                                    </Suspense>
+                                )}
                             </MorphingDialogContent>
                         </MorphingDialogContainer>
                     </MorphingDialog>
                 )}
 
-                {/* 自动分组对话框 */}
                 {toolbarItem === 'group' && (
                     <MorphingDialog open={autoGroupDialogOpen} onOpenChange={setAutoGroupDialogOpen}>
                         <MorphingDialogTrigger>
@@ -537,8 +586,12 @@ export function Toolbar() {
                             </button>
                         </MorphingDialogTrigger>
                         <MorphingDialogContainer>
-                            <MorphingDialogContent className="w-fit max-w-full bg-card text-card-foreground px-6 py-4 rounded-3xl custom-shadow max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden">
-                                <GroupAutoGroupDialogContent />
+                            <MorphingDialogContent className="w-[calc(100vw-1rem)] sm:w-fit max-w-full bg-card text-card-foreground px-4 py-3 sm:px-6 sm:py-4 rounded-2xl sm:rounded-3xl shadow-sm max-h-[calc(100dvh-1rem)] flex flex-col overflow-hidden">
+                                {autoGroupDialogOpen && (
+                                    <Suspense fallback={<DialogLazyFallback />}>
+                                        <GroupAutoGroupDialogContent />
+                                    </Suspense>
+                                )}
                             </MorphingDialogContent>
                         </MorphingDialogContainer>
                     </MorphingDialog>

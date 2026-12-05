@@ -1,7 +1,8 @@
 'use client';
 
-import { type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { MoreHorizontal } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -25,6 +26,8 @@ interface ToolbarMenuProps {
 }
 
 export function ToolbarMenu({ actions }: ToolbarMenuProps) {
+    const t = useTranslations('toolbar');
+    const [moreOpen, setMoreOpen] = useState(false);
     const alwaysVisible = actions.filter((a) => a.priority === 'always');
     const desktopVisible = actions.filter((a) => a.priority === 'desktop');
     const largeVisible = actions.filter((a) => a.priority === 'large');
@@ -92,11 +95,12 @@ export function ToolbarMenu({ actions }: ToolbarMenuProps) {
 
             {/* 更多菜单 - 收纳折叠的按钮 */}
             {showMoreButton && (
-                <Popover>
+                <Popover open={moreOpen} onOpenChange={setMoreOpen}>
                     <PopoverTrigger asChild>
                         <button
                             type="button"
-                            aria-label="更多操作"
+                            aria-label={t('moreActions')}
+                            title={t('moreActions')}
                             className={cn(
                                 buttonVariants({
                                     variant: 'ghost',
@@ -114,7 +118,7 @@ export function ToolbarMenu({ actions }: ToolbarMenuProps) {
                         align="end"
                         side="bottom"
                         sideOffset={8}
-                        className="w-52 rounded-2xl border border-border/60 bg-card p-2 shadow-xl"
+                        className="w-52 max-w-[calc(100vw-1rem)] rounded-2xl border border-border/60 bg-card p-2 shadow-xl"
                     >
                         <div className="grid gap-1">
                             {/* 折叠时显示 large 按钮 */}
@@ -122,7 +126,7 @@ export function ToolbarMenu({ actions }: ToolbarMenuProps) {
                                 <>
                                     <div className={largeMenuItemClass}>
                                         {largeVisible.map((action) => (
-                                            <MenuActionItem key={action.id} action={action} />
+                                            <MenuActionItem key={action.id} action={action} onAfterClick={() => setMoreOpen(false)} />
                                         ))}
                                     </div>
                                     {(desktopVisible.length > 0 || menuOnly.length > 0) && (
@@ -136,7 +140,7 @@ export function ToolbarMenu({ actions }: ToolbarMenuProps) {
                                 <>
                                     <div className={desktopMenuItemClass}>
                                         {desktopVisible.map((action) => (
-                                            <MenuActionItem key={action.id} action={action} />
+                                            <MenuActionItem key={action.id} action={action} onAfterClick={() => setMoreOpen(false)} />
                                         ))}
                                     </div>
                                     {menuOnly.length > 0 && (
@@ -147,7 +151,7 @@ export function ToolbarMenu({ actions }: ToolbarMenuProps) {
 
                             {/* 始终在菜单的按钮（但我们现在没有使用 menu-only） */}
                             {menuOnly.map((action) => (
-                                <MenuActionItem key={action.id} action={action} />
+                                <MenuActionItem key={action.id} action={action} onAfterClick={() => setMoreOpen(false)} />
                             ))}
                         </div>
                     </PopoverContent>
@@ -196,11 +200,14 @@ function ActionButton({ action }: { action: ToolbarAction }) {
 }
 
 // 菜单项渲染（文字+图标模式）
-function MenuActionItem({ action }: { action: ToolbarAction }) {
+function MenuActionItem({ action, onAfterClick }: { action: ToolbarAction; onAfterClick?: () => void }) {
     return (
         <button
             type="button"
-            onClick={action.onClick}
+            onClick={() => {
+                action.onClick();
+                onAfterClick?.();
+            }}
             disabled={action.disabled}
             className={cn(
                 'flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-left transition-colors hover:bg-muted/60',

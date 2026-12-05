@@ -1,10 +1,18 @@
+import type { Viewport } from "next";
 import "./globals.css";
 import { ThemeProvider } from "@/provider/theme";
 import { Toaster } from "@/components/ui/sonner"
 import { LocaleProvider } from "@/provider/locale";
 import QueryProvider from "@/provider/query";
+import { MotionProvider } from "@/provider/motion";
 import { ServiceWorkerRegister } from "@/components/sw-register";
 import { TooltipProvider } from "@/components/animate-ui/components/animate/tooltip";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
 
 
 
@@ -14,7 +22,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html suppressHydrationWarning>
+    <html lang="zh-Hans" suppressHydrationWarning>
       <head>
         <meta name="theme-color" content="#eae9e3" />
         <meta name="application-name" content="Octopus" />
@@ -38,8 +46,8 @@ export default function RootLayout({
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                background: hsl(var(--background));
-                color: hsl(var(--primary));
+                background: var(--background);
+                color: var(--primary);
                 transition: opacity 200ms ease;
               }
               #initial-loader.octo-hide {
@@ -107,14 +115,16 @@ export default function RootLayout({
         </div>
         <ServiceWorkerRegister />
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-          <QueryProvider>
-            <LocaleProvider>
-              <TooltipProvider>
-                {children}
-                <Toaster />
-              </TooltipProvider>
-            </LocaleProvider>
-          </QueryProvider>
+          <MotionProvider>
+            <QueryProvider>
+              <LocaleProvider>
+                <TooltipProvider>
+                  {children}
+                  <Toaster />
+                </TooltipProvider>
+              </LocaleProvider>
+            </QueryProvider>
+          </MotionProvider>
         </ThemeProvider>
       </body>
     </html>

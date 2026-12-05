@@ -3,7 +3,14 @@ import { useMutation } from '@tanstack/react-query';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { apiClient, setAuthStoreGetter } from '../client';
+import { ApiRequestError, HttpStatus } from '../types';
 import { logger } from '@/lib/logger';
+
+let clearQueryCache: (() => void) | null = null;
+
+export function setQueryClientClearer(clearer: (() => void) | null) {
+    clearQueryCache = clearer;
+}
 
 /**
  * 用户登录请求
@@ -105,11 +112,19 @@ export const useAuthStore = create<AuthState>()(
                 try {
                     // API Key 模式只需校验 key 是否有效即可
                     const endpoint = isAPIKeyAuth ? '/api/v1/apikey/login' : '/api/v1/user/status';
-                    await apiClient.get<unknown>(endpoint);
+                    await apiClient.get<unknown>(endpoint, undefined, { timeoutMs: 10000 });
                     set({ isAuthenticated: true, isLoading: false });
                 } catch (error) {
                     logger.error('认证验证失败:', error);
-                    get().logout();
+                    if (
+                        error instanceof ApiRequestError &&
+                        (error.code === HttpStatus.UNAUTHORIZED || error.code === HttpStatus.FORBIDDEN)
+                    ) {
+                        get().logout();
+                        return;
+                    }
+                    // 网络波动或服务短暂 5xx 时保留本地会话，避免误踢登出
+                    set({ isAuthenticated: true, isLoading: false });
                 }
             },
 
@@ -121,6 +136,7 @@ export const useAuthStore = create<AuthState>()(
                     expireAt: null,
                     isLoading: false
                 });
+                clearQueryCache?.();
             }
         }),
         {

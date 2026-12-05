@@ -92,7 +92,7 @@ export function SettingWebDAVBackup() {
                     onChange={(e) => url.setValue(e.target.value)}
                     onBlur={url.save}
                     placeholder={t('url.placeholder')}
-                    className="w-64 rounded-xl"
+                    className="w-full sm:w-64 rounded-xl"
                 />
             </SettingRow>
 
@@ -102,12 +102,12 @@ export function SettingWebDAVBackup() {
                     onChange={(e) => username.setValue(e.target.value)}
                     onBlur={username.save}
                     placeholder={t('username.placeholder')}
-                    className="w-64 rounded-xl"
+                    className="w-full sm:w-64 rounded-xl"
                 />
             </SettingRow>
 
             <SettingRow icon={Key} label={t('password.label')}>
-                <div className="relative w-64">
+                <div className="relative w-full sm:w-64">
                     <Input
                         type={showPassword ? 'text' : 'password'}
                         value={password.value}
@@ -118,6 +118,7 @@ export function SettingWebDAVBackup() {
                     />
                     <button
                         type="button"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
                         onClick={() => setShowPassword(!showPassword)}
                         className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                     >
@@ -132,7 +133,7 @@ export function SettingWebDAVBackup() {
                     onChange={(e) => backupPath.setValue(e.target.value)}
                     onBlur={backupPath.save}
                     placeholder={t('backupPath.placeholder')}
-                    className="w-64 rounded-xl"
+                    className="w-full sm:w-64 rounded-xl"
                 />
             </SettingRow>
 
@@ -144,7 +145,7 @@ export function SettingWebDAVBackup() {
                     onChange={(e) => interval.setValue(e.target.value)}
                     onBlur={interval.save}
                     placeholder={t('interval.placeholder')}
-                    className="w-48 rounded-xl"
+                    className="w-full sm:w-48 rounded-xl"
                     min={0}
                 />
                 <p className="text-xs text-muted-foreground">{t('interval.description')}</p>
@@ -157,22 +158,22 @@ export function SettingWebDAVBackup() {
                     onChange={(e) => retentionCount.setValue(e.target.value)}
                     onBlur={retentionCount.save}
                     placeholder={t('retentionCount.placeholder')}
-                    className="w-48 rounded-xl"
+                    className="w-full sm:w-48 rounded-xl"
                     min={1}
                 />
             </SettingRow>
 
-            <SettingRow label={t('includeStats')}>
+            <SettingRow label={t('includeStats')} inline>
                 <Switch checked={includeStats.enabled} onCheckedChange={includeStats.toggle} />
             </SettingRow>
 
             {/* Actions */}
             <SettingSection title="" />
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
                 <Button
                     variant="outline"
                     size="sm"
-                    className="rounded-xl"
+                    className="flex-1 sm:flex-none rounded-xl"
                     onClick={handleTest}
                     disabled={testWebDAV.isPending || !isConfigured}
                 >
@@ -181,7 +182,7 @@ export function SettingWebDAVBackup() {
                 <Button
                     variant="outline"
                     size="sm"
-                    className="rounded-xl"
+                    className="flex-1 sm:flex-none rounded-xl"
                     onClick={handleTrigger}
                     disabled={triggerBackup.isPending || !isConfigured}
                 >

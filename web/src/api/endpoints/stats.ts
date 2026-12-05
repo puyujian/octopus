@@ -82,8 +82,8 @@ export function useStatsToday() {
 export function useStatsDaily() {
     return useQuery({
         queryKey: ['stats', 'daily'],
-        queryFn: async () => {
-            return apiClient.get<StatsDaily[]>('/api/v1/stats/daily');
+        queryFn: async ({ signal }) => {
+            return apiClient.get<StatsDaily[]>('/api/v1/stats/daily', undefined, { signal });
         },
         select: (data) => data.map((item): StatsDailyFormatted => ({
             input_token: formatCount(item.input_token),
@@ -102,13 +102,14 @@ export function useStatsDaily() {
     });
 }
 /**
- * 获取总统计数据 Hook
+ * 获取每小时统计数据 Hook
  */
-export function useStatsHourly() {
+export function useStatsHourly(options?: { enabled?: boolean }) {
+    const enabled = options?.enabled ?? true;
     return useQuery({
         queryKey: ['stats', 'hourly'],
-        queryFn: async () => {
-            return apiClient.get<StatsHourly[]>('/api/v1/stats/hourly');
+        queryFn: async ({ signal }) => {
+            return apiClient.get<StatsHourly[]>('/api/v1/stats/hourly', undefined, { signal });
         },
         select: (data) => data.map((item): StatsHourlyFormatted => ({
             hour: item.hour,
@@ -124,15 +125,17 @@ export function useStatsHourly() {
             request_failed: formatCount(item.request_failed),
             request_count: formatCount(item.request_success + item.request_failed),
         })),
-        refetchInterval: 10000,// 10 秒
+        enabled,
+        refetchInterval: enabled ? 10000 : false, // 仅在查看今日视图时每 10 秒刷新
     });
 }
 
-export function useStatsTotal() {
+export function useStatsTotal(options?: { enabled?: boolean }) {
+    const enabled = options?.enabled ?? true;
     return useQuery({
         queryKey: ['stats', 'total'],
-        queryFn: async () => {
-            return apiClient.get<StatsTotal>('/api/v1/stats/total');
+        queryFn: async ({ signal }) => {
+            return apiClient.get<StatsTotal>('/api/v1/stats/total', undefined, { signal });
         },
         select: (data) => ({
             input_token: formatCount(data.input_token),
@@ -146,15 +149,18 @@ export function useStatsTotal() {
             request_failed: formatCount(data.request_failed),
             request_count: formatCount(data.request_success + data.request_failed),
         }),
-        refetchInterval: 10000,// 10 秒
+        enabled,
+        refetchInterval: enabled ? 10000 : false, // 仅在查看累计视图时每 10 秒刷新
     });
 }
 
 export function useStatsCache(period: string) {
     return useQuery({
         queryKey: ['stats', 'cache', period],
-        queryFn: () => apiClient.get<{ input_tokens: number; cache_read_tokens: number }>(
+        queryFn: ({ signal }) => apiClient.get<{ input_tokens: number; cache_read_tokens: number }>(
             `/api/v1/stats/cache?period=${encodeURIComponent(period)}`,
+            undefined,
+            { signal },
         ),
         staleTime: 60000,
         refetchInterval: 60000,

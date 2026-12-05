@@ -1,2 +1,2 @@
-export { NavBar } from "./navbar";
-export { useNavStore, type NavItem } from "./nav-store"
+export { NavBar } from './navbar';
+export { useNavStore, syncNavWithHash, parseNavItemFromHash, type NavItem } from './nav-store';

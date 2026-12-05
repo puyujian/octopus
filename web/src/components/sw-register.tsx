@@ -9,9 +9,12 @@ export function ServiceWorkerRegister() {
         if (!('serviceWorker' in navigator)) return;
         if (process.env.NODE_ENV !== 'production') return;
 
+        // 仅在注册前已存在旧 controller 时，才把 controllerchange 视为版本升级并刷新页面；
+        // 避免新用户首次访问在 SW 初次安装 + clients.claim() 时触发无意义的整页强制刷新。
+        const hadController = Boolean(navigator.serviceWorker.controller);
         let hasRefreshed = false;
         const onControllerChange = () => {
-            if (hasRefreshed) return;
+            if (!hadController || hasRefreshed) return;
             hasRefreshed = true;
             window.location.reload();
         };

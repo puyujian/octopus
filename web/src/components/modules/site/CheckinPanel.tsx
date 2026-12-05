@@ -78,10 +78,10 @@ function OverviewMetric({
   tone?: "default" | "warning";
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-2xl bg-muted/20 px-4 py-3">
+    <div className="flex items-center gap-2.5 sm:gap-3 rounded-xl sm:rounded-2xl bg-muted/20 px-3 py-2.5 sm:px-4 sm:py-3">
       <span
         className={cn(
-          "flex size-9 items-center justify-center rounded-xl bg-background shadow-sm",
+          "flex size-8 sm:size-9 shrink-0 items-center justify-center rounded-xl bg-background shadow-sm",
           tone === "warning"
             ? "text-amber-600 dark:text-amber-400"
             : "text-muted-foreground",
@@ -90,8 +90,8 @@ function OverviewMetric({
         {icon}
       </span>
       <div className="min-w-0">
-        <div className="text-xs text-muted-foreground">{label}</div>
-        <div className="text-base font-semibold truncate">{value}</div>
+        <div className="truncate text-[11px] sm:text-xs text-muted-foreground">{label}</div>
+        <div className="truncate text-sm sm:text-base font-semibold tabular-nums">{value}</div>
       </div>
     </div>
   );
@@ -158,23 +158,23 @@ export function CheckinPanel({
   }, [manualCheckinUrls]);
 
   return (
-    <section className="overflow-hidden rounded-[28px] border border-border/70 bg-card shadow-[0_18px_60px_-40px_rgba(15,23,42,0.45)]">
-      <div className="border-b border-border/60 bg-gradient-to-br from-background via-card to-muted/10 px-5 py-5">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-2 text-base font-semibold">
-            <CalendarCheck2 className="size-5 text-primary" />
+    <section className="overflow-hidden rounded-2xl sm:rounded-[28px] border border-border/70 bg-card shadow-[0_18px_60px_-40px_rgba(15,23,42,0.45)]">
+      <div className="border-b border-border/60 bg-gradient-to-br from-background via-card to-muted/10 px-3.5 py-3.5 sm:px-5 sm:py-5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm sm:text-base font-semibold">
+            <CalendarCheck2 className="size-4 sm:size-5 text-primary" />
             <span>总览</span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span>当前结果</span>
+          <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-muted-foreground tabular-nums">
+            <span className="hidden sm:inline">当前结果</span>
             <span className="font-medium text-foreground">
               {visibleSiteCount} 站点 / {visibleAccountCount} 账号
             </span>
           </div>
         </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-3 sm:mt-4 grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
           <OverviewMetric
             icon={<Wallet className="size-4" />}
             label="当前余额"
@@ -205,7 +205,7 @@ export function CheckinPanel({
         ) : null}
       </div>
 
-      <div className="px-5 py-4">
+      <div className="px-3.5 py-3 sm:px-5 sm:py-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-2">
             {FILTERS.map((filter) => {

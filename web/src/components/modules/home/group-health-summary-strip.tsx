@@ -29,7 +29,7 @@ export function GroupHealthSummaryStrip() {
 
     return (
         <Dialog open={open} onOpenChange={setOpen}>
-            <section className="rounded-3xl bg-card border-card-border border text-card-foreground custom-shadow px-4 py-3">
+            <section className="rounded-2xl sm:rounded-3xl bg-card border-border border text-card-foreground shadow-sm px-4 py-3">
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                     <div className="min-w-0">
                         <div className="flex items-center gap-2 text-sm font-semibold">
@@ -91,13 +91,13 @@ export function GroupHealthSummaryStrip() {
                 </div>
             </section>
 
-            <DialogContent className="flex h-[min(88vh,52rem)] max-w-[min(1100px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-3xl border-border/70 p-0 sm:max-w-[min(1100px,calc(100vw-1.5rem))]">
-                <DialogHeader className="shrink-0 border-b border-border/60 px-5 py-4">
+            <DialogContent className="flex h-[100dvh] max-h-none w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0 sm:h-[min(88vh,52rem)] sm:w-full sm:max-w-[min(1100px,calc(100vw-1.5rem))] sm:rounded-3xl sm:border sm:border-border/70">
+                <DialogHeader className="shrink-0 border-b border-border/60 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-3 sm:px-5 sm:py-4">
                     <DialogTitle>{t('detailTitle')}</DialogTitle>
                     <DialogDescription>{t('detailDescription')}</DialogDescription>
                 </DialogHeader>
-                <div className="min-h-0 flex-1 overflow-hidden p-4">
-                    <GroupHealthOverview />
+                <div className="min-h-0 flex-1 overflow-hidden p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4">
+                    {open && <GroupHealthOverview />}
                 </div>
             </DialogContent>
         </Dialog>

@@ -5,7 +5,8 @@ import { useTranslations } from 'next-intl';
 import { HelpCircle, type LucideIcon } from 'lucide-react';
 import { useSettingList, useSetSetting } from '@/api/endpoints/setting';
 import { toast } from '@/components/common/Toast';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
 import type { ApiError } from '@/api/types';
 
 // 文本/数字设置项的本地编辑状态。
@@ -95,18 +96,25 @@ export function useSettingToggle(key: string) {
 
 export function SettingHelpTip({ children }: { children: React.ReactNode }) {
     return (
-        <TooltipProvider>
-            <Tooltip>
-                <TooltipTrigger asChild>
-                    <HelpCircle className="size-4 text-muted-foreground cursor-help" />
-                </TooltipTrigger>
-                {/* 限宽让长描述自动换行；内层覆盖组件自带的 text-balance——
-                    balance 会把各行收窄至近似等宽，导致盒子右侧留白 */}
-                <TooltipContent className="max-w-xs">
-                    <span className="block text-wrap">{children}</span>
-                </TooltipContent>
-            </Tooltip>
-        </TooltipProvider>
+        <Popover>
+            <PopoverTrigger asChild>
+                <button
+                    type="button"
+                    aria-label="Help"
+                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                    <HelpCircle className="size-4" />
+                </button>
+            </PopoverTrigger>
+            <PopoverContent
+                align="start"
+                side="bottom"
+                sideOffset={6}
+                className="w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-border/70 bg-popover p-3 text-xs leading-relaxed text-popover-foreground shadow-lg"
+            >
+                <span className="block text-wrap">{children}</span>
+            </PopoverContent>
+        </Popover>
     );
 }
 
@@ -117,10 +125,10 @@ export function SettingCard({ icon: Icon, title, tooltip, children }: {
     children: React.ReactNode;
 }) {
     return (
-        <div className="rounded-3xl border border-border bg-card p-6 space-y-5">
-            <h2 className="text-lg font-bold text-card-foreground flex items-center gap-2">
-                <Icon className="h-5 w-5" />
-                {title}
+        <div className="min-w-0 rounded-2xl sm:rounded-3xl border border-border bg-card p-4 sm:p-6 space-y-4 sm:space-y-5">
+            <h2 className="text-base sm:text-lg font-bold text-card-foreground flex items-center gap-2">
+                <Icon className="h-5 w-5 shrink-0" />
+                <span className="min-w-0 truncate">{title}</span>
                 {tooltip && <SettingHelpTip>{tooltip}</SettingHelpTip>}
             </h2>
             {children}
@@ -128,20 +136,27 @@ export function SettingCard({ icon: Icon, title, tooltip, children }: {
     );
 }
 
-export function SettingRow({ icon: Icon, label, tooltip, children }: {
+export function SettingRow({ icon: Icon, label, tooltip, inline = false, children }: {
     icon?: LucideIcon;
     label: string;
     tooltip?: React.ReactNode;
+    inline?: boolean;
     children: React.ReactNode;
 }) {
     return (
-        <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-                {Icon && <Icon className="h-5 w-5 text-muted-foreground" />}
-                <span className="text-sm font-medium">{label}</span>
+        <div
+            className={cn(
+                inline
+                    ? 'flex items-center justify-between gap-3'
+                    : 'flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4',
+            )}
+        >
+            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+                {Icon && <Icon className="h-4.5 w-4.5 sm:h-5 sm:w-5 shrink-0 text-muted-foreground" />}
+                <span className="text-sm font-medium leading-snug">{label}</span>
                 {tooltip && <SettingHelpTip>{tooltip}</SettingHelpTip>}
             </div>
-            {children}
+            <div className={cn(!inline && 'w-full sm:w-auto sm:shrink-0')}>{children}</div>
         </div>
     );
 }

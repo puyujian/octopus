@@ -8,7 +8,9 @@ import { useUpdateModel, useDeleteModel, type LLMInfo } from '@/api/endpoints/mo
 import { getModelIcon } from '@/lib/model-icons';
 import { toast } from '@/components/common/Toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
-import { ModelDeleteOverlay, ModelEditOverlay } from './ItemOverlays';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { ModelDeleteOverlay, ModelEditFormBody, ModelEditOverlay } from './ItemOverlays';
 import { cn } from '@/lib/utils';
 import { createPortal } from 'react-dom';
 
@@ -19,6 +21,7 @@ interface ModelItemProps {
 
 export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: ModelItemProps) {
     const t = useTranslations('model');
+    const isMobile = useIsMobile();
     const isListLayout = layout === 'list';
     const [isEditOpen, setIsEditOpen] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
@@ -65,8 +68,10 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
             cache_read: model.cache_read.toString(),
             cache_write: model.cache_write.toString(),
         });
-        // Ensure first open already has anchor geometry so layout animation can run.
-        updateOverlayRect();
+        if (!isMobile) {
+            // Ensure first open already has anchor geometry so layout animation can run.
+            updateOverlayRect();
+        }
         setIsEditOpen(true);
     };
 
@@ -111,7 +116,7 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
     };
 
     useEffect(() => {
-        if (!isEditOpen) return;
+        if (!isEditOpen || isMobile) return;
 
         const handlePointerDown = (event: PointerEvent) => {
             const target = event.target as Node | null;
@@ -137,97 +142,174 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
             document.removeEventListener('pointerdown', handlePointerDown);
             document.removeEventListener('keydown', handleKeyDown);
         };
-    }, [isEditOpen, updateOverlayRect, closeEdit]);
+    }, [isEditOpen, isMobile, updateOverlayRect, closeEdit]);
 
-    const shouldRenderEditPortal = isEditOpen || overlayRect !== null;
+    const shouldRenderDesktopEditPortal = !isMobile && (isEditOpen || overlayRect !== null);
 
     return (
         <article
             ref={cardRef}
             className={cn(
-                'group relative rounded-3xl border border-border bg-card transition-all duration-300 flex items-center gap-3 p-4',
+                'group relative rounded-2xl sm:rounded-3xl border border-border bg-card transition-colors',
+                isMobile ? 'flex flex-col gap-2.5 p-3.5' : 'flex items-center gap-3 p-4',
                 (isEditOpen || confirmDelete) && 'z-50'
             )}
         >
-            <ModelAvatar size={52} />
+            {isMobile ? (
+                <>
+                    <div className="flex items-center gap-2.5">
+                        <ModelAvatar size={36} />
+                        <div className="min-w-0 flex-1">
+                            <h3 className="truncate text-sm font-semibold text-card-foreground leading-tight">
+                                {model.name}
+                            </h3>
+                        </div>
+                        <div
+                            className={cn(
+                                'flex shrink-0 items-center gap-1.5',
+                                confirmDelete && 'invisible pointer-events-none'
+                            )}
+                        >
+                            <button
+                                ref={editButtonRef}
+                                type="button"
+                                aria-label={t('card.edit')}
+                                onClick={handleEditClick}
+                                disabled={isEditOpen || confirmDelete}
+                                className="flex size-8 items-center justify-center rounded-lg bg-muted/60 text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50"
+                                title={t('card.edit')}
+                            >
+                                <Pencil className="size-3.5" />
+                            </button>
+                            <button
+                                type="button"
+                                aria-label={t('card.delete')}
+                                onClick={handleDeleteClick}
+                                disabled={isEditOpen || confirmDelete}
+                                className="flex size-8 items-center justify-center rounded-lg bg-destructive/10 text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground disabled:opacity-50"
+                                title={t('card.delete')}
+                            >
+                                <Trash2 className="size-3.5" />
+                            </button>
+                        </div>
+                    </div>
 
-            <div className="flex-1 min-w-0 flex flex-col justify-center gap-2">
-                <Tooltip side="top" sideOffset={10} align="start">
-                    <TooltipTrigger className='text-base font-semibold text-card-foreground leading-tight truncate'>
-                        {model.name}
-                    </TooltipTrigger>
-                    <TooltipContent key={model.name}>
-                        {model.name}
-                    </TooltipContent>
-                </Tooltip>
+                    <div className="grid grid-cols-2 gap-1.5 text-xs tabular-nums">
+                        <div className="rounded-xl bg-muted/45 px-2.5 py-1.5">
+                            <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                                <ArrowDownToLine className="size-3 shrink-0" style={{ color: brandColor }} />
+                                <span className="truncate">{t('overlay.input')}</span>
+                            </div>
+                            <div className="mt-0.5 font-semibold text-card-foreground">${model.input.toFixed(2)}</div>
+                        </div>
+                        <div className="rounded-xl bg-muted/45 px-2.5 py-1.5">
+                            <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                                <ArrowDownToLine className="size-3 shrink-0 opacity-75" style={{ color: brandColor }} />
+                                <span className="truncate">{t('overlay.cacheRead')}</span>
+                            </div>
+                            <div className="mt-0.5 font-semibold text-card-foreground">${model.cache_read.toFixed(2)}</div>
+                        </div>
+                        <div className="rounded-xl bg-muted/45 px-2.5 py-1.5">
+                            <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                                <ArrowUpFromLine className="size-3 shrink-0" style={{ color: brandColor }} />
+                                <span className="truncate">{t('overlay.output')}</span>
+                            </div>
+                            <div className="mt-0.5 font-semibold text-card-foreground">${model.output.toFixed(2)}</div>
+                        </div>
+                        <div className="rounded-xl bg-muted/45 px-2.5 py-1.5">
+                            <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                                <ArrowUpFromLine className="size-3 shrink-0 opacity-75" style={{ color: brandColor }} />
+                                <span className="truncate">{t('overlay.cacheWrite')}</span>
+                            </div>
+                            <div className="mt-0.5 font-semibold text-card-foreground">${model.cache_write.toFixed(2)}</div>
+                        </div>
+                    </div>
+                </>
+            ) : (
+                <>
+                    <ModelAvatar size={52} />
 
-                {isListLayout ? (
-                    <p className="flex items-center gap-2 overflow-hidden text-sm text-muted-foreground whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1">
-                            <ArrowDownToLine className="size-3.5 shrink-0" style={{ color: brandColor }} />
-                            {t('card.inputCache')}
-                            <span className="tabular-nums">{model.input.toFixed(2)}/{model.cache_read.toFixed(2)}$</span>
-                        </span>
-                        <span className="text-muted-foreground/60">|</span>
-                        <span className="inline-flex items-center gap-1 overflow-hidden">
-                            <ArrowUpFromLine className="size-3.5 shrink-0" style={{ color: brandColor }} />
-                            {t('card.outputCache')}
-                            <span className="tabular-nums truncate">{model.output.toFixed(2)}/{model.cache_write.toFixed(2)}$</span>
-                        </span>
-                    </p>
-                ) : (
-                    <>
-                        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                            <ArrowDownToLine className="size-3.5" style={{ color: brandColor }} />
-                            {t('card.inputCache')}
-                            <span className="tabular-nums">{model.input.toFixed(2)}/{model.cache_read.toFixed(2)}$</span>
-                        </p>
+                    <div className="flex-1 min-w-0 flex flex-col justify-center gap-2">
+                        <Tooltip side="top" sideOffset={10} align="start">
+                            <TooltipTrigger className='text-base font-semibold text-card-foreground leading-tight truncate'>
+                                {model.name}
+                            </TooltipTrigger>
+                            <TooltipContent key={model.name}>
+                                {model.name}
+                            </TooltipContent>
+                        </Tooltip>
 
-                        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                            <ArrowUpFromLine className="size-3.5" style={{ color: brandColor }} />
-                            {t('card.outputCache')}
-                            <span className="tabular-nums">{model.output.toFixed(2)}/{model.cache_write.toFixed(2)}$</span>
-                        </p>
-                    </>
-                )}
-            </div>
+                        {isListLayout ? (
+                            <p className="flex items-center gap-2 overflow-hidden text-sm text-muted-foreground whitespace-nowrap">
+                                <span className="inline-flex items-center gap-1">
+                                    <ArrowDownToLine className="size-3.5 shrink-0" style={{ color: brandColor }} />
+                                    {t('card.inputCache')}
+                                    <span className="tabular-nums">{model.input.toFixed(2)}/{model.cache_read.toFixed(2)}$</span>
+                                </span>
+                                <span className="text-muted-foreground/60">|</span>
+                                <span className="inline-flex items-center gap-1 overflow-hidden">
+                                    <ArrowUpFromLine className="size-3.5 shrink-0" style={{ color: brandColor }} />
+                                    {t('card.outputCache')}
+                                    <span className="tabular-nums truncate">{model.output.toFixed(2)}/{model.cache_write.toFixed(2)}$</span>
+                                </span>
+                            </p>
+                        ) : (
+                            <>
+                                <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                                    <ArrowDownToLine className="size-3.5" style={{ color: brandColor }} />
+                                    {t('card.inputCache')}
+                                    <span className="tabular-nums">{model.input.toFixed(2)}/{model.cache_read.toFixed(2)}$</span>
+                                </p>
 
-            <div
-                className={cn(
-                    isListLayout
-                        ? 'shrink-0 flex items-center gap-2 self-center'
-                        : 'shrink-0 flex flex-col justify-between self-stretch',
-                    (isEditOpen || confirmDelete) && 'invisible pointer-events-none'
-                )}
-            >
-                <motion.button
-                    ref={editButtonRef}
-                    layoutId={editLayoutId}
-                    type="button"
-                    onClick={handleEditClick}
-                    disabled={isEditOpen || confirmDelete}
-                    className="h-9 w-9 flex items-center justify-center rounded-lg bg-muted/60 text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50"
-                    title={t('card.edit')}
-                >
-                    <Pencil className="size-4" />
-                </motion.button>
+                                <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                                    <ArrowUpFromLine className="size-3.5" style={{ color: brandColor }} />
+                                    {t('card.outputCache')}
+                                    <span className="tabular-nums">{model.output.toFixed(2)}/{model.cache_write.toFixed(2)}$</span>
+                                </p>
+                            </>
+                        )}
+                    </div>
 
-                <motion.button
-                    layoutId={deleteLayoutId}
-                    type="button"
-                    onClick={handleDeleteClick}
-                    disabled={isEditOpen || confirmDelete}
-                    className="h-9 w-9 flex items-center justify-center rounded-lg bg-destructive/10 text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground disabled:opacity-50"
-                    title={t('card.delete')}
-                >
-                    <Trash2 className="size-4" />
-                </motion.button>
-            </div>
+                    <div
+                        className={cn(
+                            isListLayout
+                                ? 'shrink-0 flex items-center gap-2 self-center'
+                                : 'shrink-0 flex flex-col justify-between self-stretch',
+                            (isEditOpen || confirmDelete) && 'invisible pointer-events-none'
+                        )}
+                    >
+                        <motion.button
+                            ref={editButtonRef}
+                            layoutId={editLayoutId}
+                            type="button"
+                            aria-label={t('card.edit')}
+                            onClick={handleEditClick}
+                            disabled={isEditOpen || confirmDelete}
+                            className="h-9 w-9 flex items-center justify-center rounded-lg bg-muted/60 text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50"
+                            title={t('card.edit')}
+                        >
+                            <Pencil className="size-4" />
+                        </motion.button>
+
+                        <motion.button
+                            layoutId={deleteLayoutId}
+                            type="button"
+                            aria-label={t('card.delete')}
+                            onClick={handleDeleteClick}
+                            disabled={isEditOpen || confirmDelete}
+                            className="h-9 w-9 flex items-center justify-center rounded-lg bg-destructive/10 text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground disabled:opacity-50"
+                            title={t('card.delete')}
+                        >
+                            <Trash2 className="size-4" />
+                        </motion.button>
+                    </div>
+                </>
+            )}
 
             <AnimatePresence>
                 {confirmDelete && (
                     <ModelDeleteOverlay
-                        layoutId={deleteLayoutId}
+                        layoutId={isMobile ? undefined : deleteLayoutId}
                         isPending={deleteModel.isPending}
                         onCancel={handleCancelDelete}
                         onConfirm={handleConfirmDelete}
@@ -235,7 +317,27 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
                 )}
             </AnimatePresence>
 
-            {shouldRenderEditPortal && typeof document !== 'undefined'
+            {isMobile && isEditOpen ? (
+                <Dialog open={isEditOpen} onOpenChange={(open) => { if (!open) closeEdit(); }}>
+                    <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md max-h-[85dvh] overflow-y-auto overscroll-y-contain rounded-2xl p-4">
+                        <DialogHeader className="text-left pr-6">
+                            <DialogTitle className="truncate text-base font-semibold">
+                                {model.name}
+                            </DialogTitle>
+                        </DialogHeader>
+                        <ModelEditFormBody
+                            brandColor={brandColor}
+                            editValues={editValues}
+                            isPending={updateModel.isPending}
+                            onChange={setEditValues}
+                            onCancel={handleCancelEdit}
+                            onSave={handleSaveEdit}
+                        />
+                    </DialogContent>
+                </Dialog>
+            ) : null}
+
+            {shouldRenderDesktopEditPortal && typeof document !== 'undefined'
                 ? createPortal(
                     <AnimatePresence onExitComplete={() => setOverlayRect(null)}>
                         {isEditOpen && overlayRect && (

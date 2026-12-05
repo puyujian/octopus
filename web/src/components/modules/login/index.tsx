@@ -69,8 +69,8 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.3 }}
-      className="min-h-screen flex items-center justify-center px-6 text-foreground"
+      transition={{ duration: 0.2 }}
+      className="min-h-dvh flex items-center justify-center px-5 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] text-foreground"
     >
       <div className="w-full max-w-sm space-y-8">
         <header className="flex flex-col items-center gap-3">
@@ -109,24 +109,30 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
                   <FieldLabel htmlFor="username">{t('username')}</FieldLabel>
                   <Input
                     id="username"
+                    name="username"
                     type="text"
+                    autoComplete="username"
                     placeholder={t('usernamePlaceholder')}
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     required={mode === 'user'}
                     disabled={isPending}
+                    className="text-base sm:text-sm"
                   />
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="password">{t('password')}</FieldLabel>
                   <Input
                     id="password"
+                    name="password"
                     type="password"
+                    autoComplete="current-password"
                     placeholder={t('passwordPlaceholder')}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     required={mode === 'user'}
                     disabled={isPending}
+                    className="text-base sm:text-sm"
                   />
                 </Field>
                 <label htmlFor="login-trust-device" className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
@@ -139,12 +145,15 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
                   <FieldLabel htmlFor="apikey">{t('apikey')}</FieldLabel>
                   <Input
                     id="apikey"
+                    name="apikey"
                     type="password"
+                    autoComplete="off"
                     placeholder={t('apikeyPlaceholder')}
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
                     required={mode === 'apikey'}
                     disabled={isPending}
+                    className="text-base sm:text-sm"
                   />
                 </Field>
               </TabsContent>

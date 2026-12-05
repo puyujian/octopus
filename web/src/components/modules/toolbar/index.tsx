@@ -139,20 +139,29 @@ export function Toolbar() {
     // Proxy pool
     const openProxyPool = useProxyPoolDialogStore((s) => s.open);
 
+    const [prevActiveItem, setPrevActiveItem] = useState<NavItem>(activeItem);
     const [expandedSearchItem, setExpandedSearchItem] = useState<ToolbarPage | null>(null);
     const [viewOptionsOpen, setViewOptionsOpen] = useState(false);
-    const [createDialogPage, setCreateDialogPage] = useState<ToolbarPage | null>(null);
-    const [autoGroupDialogPage, setAutoGroupDialogPage] = useState<ToolbarPage | null>(null);
+    const [createDialogOpen, setCreateDialogOpen] = useState(false);
+    const [createDialogPageSnapshot, setCreateDialogPageSnapshot] = useState<'channel' | 'group' | 'model' | null>(null);
+    const [autoGroupDialogOpen, setAutoGroupDialogOpen] = useState(false);
+
+    if (prevActiveItem !== activeItem) {
+        setPrevActiveItem(activeItem);
+        if (createDialogOpen) setCreateDialogOpen(false);
+        if (autoGroupDialogOpen) setAutoGroupDialogOpen(false);
+        if (expandedSearchItem !== null) setExpandedSearchItem(null);
+        if (viewOptionsOpen) setViewOptionsOpen(false);
+    }
 
     const searchExpanded = expandedSearchItem === toolbarItem;
-    const createDialogOpen = createDialogPage === toolbarItem;
-    const autoGroupDialogOpen = toolbarItem === 'group' && autoGroupDialogPage === 'group';
 
-    const setCreateDialogOpen = useCallback((open: boolean) => {
-        setCreateDialogPage(open ? toolbarItem : null);
-    }, [toolbarItem]);
-    const setAutoGroupDialogOpen = useCallback((open: boolean) => {
-        setAutoGroupDialogPage(open ? 'group' : null);
+    const openCreateDialog = useCallback((page: 'channel' | 'group' | 'model') => {
+        setCreateDialogPageSnapshot(page);
+        setCreateDialogOpen(true);
+    }, []);
+    const handleCreateDialogExitComplete = useCallback(() => {
+        setCreateDialogPageSnapshot(null);
     }, []);
 
     const isLogToolbar = toolbarItem === 'log';
@@ -189,7 +198,7 @@ export function Toolbar() {
                 id: 'create-channel',
                 icon: <Plus className="size-4" />,
                 label: t('actions.createChannel'),
-                onClick: () => setCreateDialogOpen(true),
+                onClick: () => openCreateDialog('channel'),
                 priority: 'desktop',
             });
         }
@@ -207,7 +216,7 @@ export function Toolbar() {
                     id: 'create-group',
                     icon: <Plus className="size-4" />,
                     label: t('actions.createGroup'),
-                    onClick: () => setCreateDialogOpen(true),
+                    onClick: () => openCreateDialog('group'),
                     priority: 'desktop',
                 }
             );
@@ -218,7 +227,7 @@ export function Toolbar() {
                 id: 'create-model',
                 icon: <Plus className="size-4" />,
                 label: t('actions.createModel'),
-                onClick: () => setCreateDialogOpen(true),
+                onClick: () => openCreateDialog('model'),
                 priority: 'desktop',
             });
         }
@@ -241,13 +250,10 @@ export function Toolbar() {
         openProxyPool,
         requestOpenCreateSite,
         requestLogRefresh,
-        setCreateDialogOpen,
-        setAutoGroupDialogOpen,
+        openCreateDialog,
         t,
         tProxyPool,
     ]);
-
-    if (!toolbarItem) return null;
 
     const runSiteGlobalAction = (action: () => void) => {
         setViewOptionsOpen(false);
@@ -256,6 +262,7 @@ export function Toolbar() {
 
     return (
         <>
+            {toolbarItem ? (
             <AnimatePresence mode={isMobile ? 'sync' : 'wait'} initial={false}>
                 <motion.div
                     key="toolbar"
@@ -558,51 +565,54 @@ export function Toolbar() {
                     <ToolbarMenu actions={actions} />
                 </motion.div>
             </AnimatePresence>
+            ) : null}
 
-            {/* 对话框仅在打开时挂载对应的懒加载内容，防止首屏打入重型表单与依赖 */}
+            {/* 对话框宿主常驻以避免切页打断退出动画，内部由 MorphingDialogContainer 懒挂载并在退场后卸载 */}
             <div className="hidden">
-                {toolbarItem !== 'site' && toolbarItem !== 'log' && (
-                    <MorphingDialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
-                        <MorphingDialogTrigger>
-                            <button type="button" className="hidden">
-                                Hidden trigger
-                            </button>
-                        </MorphingDialogTrigger>
-                        <MorphingDialogContainer>
-                            <MorphingDialogContent
-                                className={cn(
-                                    'relative w-[calc(100vw-1rem)] sm:w-screen max-w-full bg-card text-card-foreground px-4 py-3 sm:px-6 sm:py-4 rounded-2xl sm:rounded-3xl flex flex-col',
-                                    toolbarItem === 'group'
-                                        ? 'h-auto max-h-[calc(100dvh-1rem)] overflow-y-auto overscroll-contain md:h-[calc(100vh-2rem)] md:max-h-none md:max-w-4xl md:overflow-hidden'
-                                        : toolbarItem === 'channel'
-                                          ? 'h-auto max-h-[calc(100dvh-1rem)] overflow-y-auto overscroll-contain md:max-w-2xl'
-                                          : 'h-[calc(100dvh-1rem)] overflow-hidden sm:h-[calc(100vh-2rem)] md:max-w-4xl',
-                                )}
-                            >
+                <MorphingDialog
+                    open={createDialogOpen}
+                    onOpenChange={setCreateDialogOpen}
+                    onExitComplete={handleCreateDialogExitComplete}
+                >
+                    <MorphingDialogTrigger>
+                        <button type="button" className="hidden">
+                            Hidden trigger
+                        </button>
+                    </MorphingDialogTrigger>
+                    <MorphingDialogContainer>
+                        <MorphingDialogContent
+                            className={cn(
+                                'relative w-[calc(100vw-1rem)] sm:w-screen max-w-full bg-card text-card-foreground px-4 py-3 sm:px-6 sm:py-4 rounded-2xl sm:rounded-3xl flex flex-col',
+                                createDialogPageSnapshot === 'group'
+                                    ? 'h-auto max-h-[calc(100dvh-1rem)] overflow-y-auto overscroll-contain md:h-[calc(100vh-2rem)] md:max-h-none md:max-w-4xl md:overflow-hidden'
+                                    : createDialogPageSnapshot === 'channel'
+                                      ? 'h-auto max-h-[calc(100dvh-1rem)] overflow-y-auto overscroll-contain md:max-w-2xl'
+                                      : 'h-[calc(100dvh-1rem)] overflow-hidden sm:h-[calc(100vh-2rem)] md:max-w-4xl',
+                            )}
+                        >
+                            {createDialogPageSnapshot && (
                                 <Suspense fallback={<DialogLazyFallback />}>
-                                    <CreateDialogContent activeItem={toolbarItem} />
+                                    <CreateDialogContent activeItem={createDialogPageSnapshot} />
                                 </Suspense>
-                            </MorphingDialogContent>
-                        </MorphingDialogContainer>
-                    </MorphingDialog>
-                )}
+                            )}
+                        </MorphingDialogContent>
+                    </MorphingDialogContainer>
+                </MorphingDialog>
 
-                {toolbarItem === 'group' && (
-                    <MorphingDialog open={autoGroupDialogOpen} onOpenChange={setAutoGroupDialogOpen}>
-                        <MorphingDialogTrigger>
-                            <button type="button" className="hidden">
-                                Hidden trigger
-                            </button>
-                        </MorphingDialogTrigger>
-                        <MorphingDialogContainer>
-                            <MorphingDialogContent className="w-[calc(100vw-1rem)] sm:w-fit max-w-full bg-card text-card-foreground px-4 py-3 sm:px-6 sm:py-4 rounded-2xl sm:rounded-3xl shadow-sm max-h-[calc(100dvh-1rem)] flex flex-col overflow-hidden">
-                                <Suspense fallback={<DialogLazyFallback />}>
-                                    <GroupAutoGroupDialogContent />
-                                </Suspense>
-                            </MorphingDialogContent>
-                        </MorphingDialogContainer>
-                    </MorphingDialog>
-                )}
+                <MorphingDialog open={autoGroupDialogOpen} onOpenChange={setAutoGroupDialogOpen}>
+                    <MorphingDialogTrigger>
+                        <button type="button" className="hidden">
+                            Hidden trigger
+                        </button>
+                    </MorphingDialogTrigger>
+                    <MorphingDialogContainer>
+                        <MorphingDialogContent className="w-[calc(100vw-1rem)] sm:w-fit max-w-full bg-card text-card-foreground px-4 py-3 sm:px-6 sm:py-4 rounded-2xl sm:rounded-3xl shadow-sm max-h-[calc(100dvh-1rem)] flex flex-col overflow-hidden">
+                            <Suspense fallback={<DialogLazyFallback />}>
+                                <GroupAutoGroupDialogContent />
+                            </Suspense>
+                        </MorphingDialogContent>
+                    </MorphingDialogContainer>
+                </MorphingDialog>
             </div>
         </>
     );

@@ -78,6 +78,7 @@ export type MorphingDialogProviderProps = {
   transition?: Transition;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onExitComplete?: () => void;
   disableLayoutAnimation?: boolean;
   returnFocusRef?: React.RefObject<HTMLElement | null>;
 };
@@ -87,6 +88,7 @@ function MorphingDialogProvider({
   transition,
   open: controlledOpen,
   onOpenChange,
+  onExitComplete,
   disableLayoutAnimation = false,
   returnFocusRef,
 }: MorphingDialogProviderProps) {
@@ -95,6 +97,7 @@ function MorphingDialogProvider({
   const isOpen = isControlled ? (controlledOpen as boolean) : uncontrolledOpen;
   const [portalActive, setPortalActive] = useState(Boolean(controlledOpen));
   const isOpenRef = useRef(isOpen);
+  const onExitCompleteRef = useRef(onExitComplete);
   const uniqueId = useId();
   const triggerRef = useRef<HTMLDivElement>(null!);
   const isCoarseOrSmall = useIsCoarseOrSmallScreen();
@@ -104,6 +107,10 @@ function MorphingDialogProvider({
     isOpenRef.current = isOpen;
   }, [isOpen]);
 
+  useEffect(() => {
+    onExitCompleteRef.current = onExitComplete;
+  }, [onExitComplete]);
+
   const markPortalActive = useCallback(() => {
     setPortalActive(true);
   }, []);
@@ -111,6 +118,7 @@ function MorphingDialogProvider({
   const handleExitComplete = useCallback(() => {
     if (!isOpenRef.current) {
       setPortalActive(false);
+      onExitCompleteRef.current?.();
     }
   }, []);
 
@@ -183,6 +191,7 @@ export type MorphingDialogProps = {
   transition?: Transition;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onExitComplete?: () => void;
   disableLayoutAnimation?: boolean;
   returnFocusRef?: React.RefObject<HTMLElement | null>;
 };
@@ -192,6 +201,7 @@ function MorphingDialog({
   transition,
   open,
   onOpenChange,
+  onExitComplete,
   disableLayoutAnimation,
   returnFocusRef,
 }: MorphingDialogProps) {
@@ -200,6 +210,7 @@ function MorphingDialog({
       transition={transition}
       open={open}
       onOpenChange={onOpenChange}
+      onExitComplete={onExitComplete}
       disableLayoutAnimation={disableLayoutAnimation}
       returnFocusRef={returnFocusRef}
     >

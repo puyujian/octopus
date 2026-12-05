@@ -423,6 +423,8 @@ export function useLogs(options: UseLogsOptions = {}) {
 
         let cancelled = false;
         let pausedForHidden = typeof document !== 'undefined' && document.hidden;
+        let connectGen = 0;
+        let tokenAbortController: AbortController | null = null;
         let retryTimer: ReturnType<typeof setTimeout> | null = null;
         let flushTimer: ReturnType<typeof setTimeout> | null = null;
         let retryAttempt = 0;
@@ -439,9 +441,22 @@ export function useLogs(options: UseLogsOptions = {}) {
             }
         };
 
+        const abortPendingTokenRequest = () => {
+            if (tokenAbortController) {
+                tokenAbortController.abort();
+                tokenAbortController = null;
+            }
+        };
+
+        const closeActiveEventSource = () => {
+            const activeSource = eventSourceRef.current;
+            eventSourceRef.current = null;
+            activeSource?.close();
+        };
+
         const flushPendingLogs = () => {
             flushTimer = null;
-            if (cancelled || pendingLogs.length === 0) return;
+            if (cancelled || pausedForHidden || pendingLogs.length === 0) return;
             const batch = pendingLogs.splice(0, pendingLogs.length);
             const batchIds = new Set(batch.map((item) => item.id));
 
@@ -476,28 +491,54 @@ export function useLogs(options: UseLogsOptions = {}) {
             flushTimer = setTimeout(flushPendingLogs, SSE_BATCH_FLUSH_MS);
         };
 
-        const scheduleReconnect = () => {
-            if (cancelled || pausedForHidden) return;
+        const scheduleReconnect = (expectedGen: number) => {
+            if (cancelled || pausedForHidden || expectedGen !== connectGen) return;
             if (retryTimer) clearTimeout(retryTimer);
             const delay = Math.min(30000, 1000 * 2 ** retryAttempt);
             retryAttempt += 1;
             retryTimer = setTimeout(() => {
                 retryTimer = null;
+                if (cancelled || pausedForHidden || expectedGen !== connectGen) return;
                 connect(true);
             }, delay);
         };
 
         const connect = async (isReconnect = false) => {
             if (cancelled || pausedForHidden) return;
-            try {
-                const { token } = await apiClient.get<{ token: string }>('/api/v1/log/stream-token', undefined, { timeoutMs: 10000 });
-                if (cancelled || pausedForHidden) return;
+            connectGen += 1;
+            const myGen = connectGen;
+            if (retryTimer) {
+                clearTimeout(retryTimer);
+                retryTimer = null;
+            }
+            abortPendingTokenRequest();
+            closeActiveEventSource();
 
-                eventSourceRef.current?.close();
+            const controller = new AbortController();
+            tokenAbortController = controller;
+
+            try {
+                const { token } = await apiClient.get<{ token: string }>(
+                    '/api/v1/log/stream-token',
+                    undefined,
+                    { timeoutMs: 10000, signal: controller.signal },
+                );
+                if (tokenAbortController === controller) {
+                    tokenAbortController = null;
+                }
+                if (cancelled || pausedForHidden || myGen !== connectGen) return;
+
                 const eventSource = new EventSource(`${API_BASE_URL}/api/v1/log/stream?token=${encodeURIComponent(token)}`);
                 eventSourceRef.current = eventSource;
 
+                const isCurrentSource = () =>
+                    !cancelled && !pausedForHidden && myGen === connectGen && eventSourceRef.current === eventSource;
+
                 eventSource.onopen = () => {
+                    if (!isCurrentSource()) {
+                        eventSource.close();
+                        return;
+                    }
                     retryAttempt = 0;
                     setIsConnected(true);
                     setError(null);
@@ -507,6 +548,10 @@ export function useLogs(options: UseLogsOptions = {}) {
                 };
 
                 eventSource.addEventListener('active', (event: MessageEvent<string>) => {
+                    if (!isCurrentSource()) {
+                        eventSource.close();
+                        return;
+                    }
                     try {
                         setActiveLogs(JSON.parse(event.data));
                     } catch (e) {
@@ -515,6 +560,10 @@ export function useLogs(options: UseLogsOptions = {}) {
                 });
 
                 eventSource.onmessage = (event) => {
+                    if (!isCurrentSource()) {
+                        eventSource.close();
+                        return;
+                    }
                     try {
                         const log: RelayLog = JSON.parse(event.data);
                         pendingLogs.push(log);
@@ -525,19 +574,22 @@ export function useLogs(options: UseLogsOptions = {}) {
                 };
 
                 eventSource.onerror = () => {
-                    if (cancelled || pausedForHidden) return;
+                    eventSource.close();
+                    if (!isCurrentSource()) return;
+                    eventSourceRef.current = null;
                     setIsConnected(false);
                     setActiveLogs([]);
                     setError(new Error('SSE_DISCONNECTED'));
-                    eventSource.close();
-                    eventSourceRef.current = null;
-                    scheduleReconnect();
+                    scheduleReconnect(myGen);
                 };
             } catch (e) {
-                if (cancelled || pausedForHidden) return;
+                if (tokenAbortController === controller) {
+                    tokenAbortController = null;
+                }
+                if (cancelled || pausedForHidden || myGen !== connectGen) return;
                 setError(e instanceof Error ? e : new Error('SSE_TOKEN_FAILED'));
                 logger.error('获取 stream token 失败:', e);
-                scheduleReconnect();
+                scheduleReconnect(myGen);
             }
         };
 
@@ -545,10 +597,11 @@ export function useLogs(options: UseLogsOptions = {}) {
             if (cancelled || typeof document === 'undefined') return;
             if (document.hidden) {
                 pausedForHidden = true;
+                connectGen += 1;
+                abortPendingTokenRequest();
                 clearTimers();
                 pendingLogs.length = 0;
-                eventSourceRef.current?.close();
-                eventSourceRef.current = null;
+                closeActiveEventSource();
                 setIsConnected(false);
                 setActiveLogs([]);
                 return;
@@ -570,12 +623,14 @@ export function useLogs(options: UseLogsOptions = {}) {
 
         return () => {
             cancelled = true;
+            connectGen += 1;
             if (typeof document !== 'undefined') {
                 document.removeEventListener('visibilitychange', handleVisibilityChange);
             }
+            abortPendingTokenRequest();
             clearTimers();
-            eventSourceRef.current?.close();
-            eventSourceRef.current = null;
+            pendingLogs.length = 0;
+            closeActiveEventSource();
             setIsConnected(false);
             setActiveLogs([]);
             setError(null);

@@ -36,7 +36,7 @@ import dayjs from 'dayjs';
 
 export function APIKeyDashboard() {
     const t = useTranslations('apiKeyDashboard');
-    const { data, error } = useAPIKeyDashboardStats();
+    const { data, error, isLoading } = useAPIKeyDashboardStats();
     const { logout } = useAuthStore();
     const { theme, setTheme } = useTheme();
     const { locale, setLocale } = useSettingStore();
@@ -55,6 +55,14 @@ export function APIKeyDashboard() {
         },
         [copyToClipboard, t]
     );
+
+    if (isLoading && !data) {
+        return (
+            <div className="min-h-dvh flex items-center justify-center px-4">
+                <Logo size={96} animate />
+            </div>
+        );
+    }
 
     if (error || !data) {
         return (

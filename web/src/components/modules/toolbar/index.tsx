@@ -1,6 +1,6 @@
 'use client';
 
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import {
     ArrowDownWideNarrow,
     ArrowDownZA,
@@ -141,10 +141,19 @@ export function Toolbar() {
 
     const [expandedSearchItem, setExpandedSearchItem] = useState<ToolbarPage | null>(null);
     const [viewOptionsOpen, setViewOptionsOpen] = useState(false);
-    const [createDialogOpen, setCreateDialogOpen] = useState(false);
-    const [autoGroupDialogOpen, setAutoGroupDialogOpen] = useState(false);
+    const [createDialogPage, setCreateDialogPage] = useState<ToolbarPage | null>(null);
+    const [autoGroupDialogPage, setAutoGroupDialogPage] = useState<ToolbarPage | null>(null);
 
     const searchExpanded = expandedSearchItem === toolbarItem;
+    const createDialogOpen = createDialogPage === toolbarItem;
+    const autoGroupDialogOpen = toolbarItem === 'group' && autoGroupDialogPage === 'group';
+
+    const setCreateDialogOpen = useCallback((open: boolean) => {
+        setCreateDialogPage(open ? toolbarItem : null);
+    }, [toolbarItem]);
+    const setAutoGroupDialogOpen = useCallback((open: boolean) => {
+        setAutoGroupDialogPage(open ? 'group' : null);
+    }, []);
 
     const isLogToolbar = toolbarItem === 'log';
     const showLayoutOptions = toolbarItem === 'channel' || toolbarItem === 'model';
@@ -232,6 +241,8 @@ export function Toolbar() {
         openProxyPool,
         requestOpenCreateSite,
         requestLogRefresh,
+        setCreateDialogOpen,
+        setAutoGroupDialogOpen,
         t,
         tProxyPool,
     ]);
@@ -568,11 +579,9 @@ export function Toolbar() {
                                           : 'h-[calc(100dvh-1rem)] overflow-hidden sm:h-[calc(100vh-2rem)] md:max-w-4xl',
                                 )}
                             >
-                                {createDialogOpen && (
-                                    <Suspense fallback={<DialogLazyFallback />}>
-                                        <CreateDialogContent activeItem={toolbarItem} />
-                                    </Suspense>
-                                )}
+                                <Suspense fallback={<DialogLazyFallback />}>
+                                    <CreateDialogContent activeItem={toolbarItem} />
+                                </Suspense>
                             </MorphingDialogContent>
                         </MorphingDialogContainer>
                     </MorphingDialog>
@@ -587,11 +596,9 @@ export function Toolbar() {
                         </MorphingDialogTrigger>
                         <MorphingDialogContainer>
                             <MorphingDialogContent className="w-[calc(100vw-1rem)] sm:w-fit max-w-full bg-card text-card-foreground px-4 py-3 sm:px-6 sm:py-4 rounded-2xl sm:rounded-3xl shadow-sm max-h-[calc(100dvh-1rem)] flex flex-col overflow-hidden">
-                                {autoGroupDialogOpen && (
-                                    <Suspense fallback={<DialogLazyFallback />}>
-                                        <GroupAutoGroupDialogContent />
-                                    </Suspense>
-                                )}
+                                <Suspense fallback={<DialogLazyFallback />}>
+                                    <GroupAutoGroupDialogContent />
+                                </Suspense>
                             </MorphingDialogContent>
                         </MorphingDialogContainer>
                     </MorphingDialog>

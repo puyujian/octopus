@@ -49,11 +49,12 @@ function invalidateProxyPool(queryClient: ReturnType<typeof useQueryClient>) {
     queryClient.invalidateQueries({ queryKey: ['channels', 'list'] });
 }
 
-export function useProxyConfigurationList() {
+export function useProxyConfigurationList(options?: { enabled?: boolean }) {
     return useQuery({
         queryKey: ['proxy-pool', 'list'],
         queryFn: async ({ signal }) => apiClient.get<ProxyConfiguration[]>('/api/v1/proxy-pool/list', undefined, { signal }),
         select: (data) => data ?? [],
+        enabled: options?.enabled ?? true,
         staleTime: 5 * 60 * 1000,
         refetchOnWindowFocus: true,
     });

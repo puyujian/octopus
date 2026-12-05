@@ -174,7 +174,7 @@ export function ProxyPoolDialog() {
     const setOpen = useProxyPoolDialogStore((state) => state.setOpen);
     const clearFocus = useProxyPoolDialogStore((state) => state.clearFocus);
     const requestJump = useJumpStore((state) => state.requestJump);
-    const { data: proxies = [], isLoading, error } = useProxyConfigurationList();
+    const { data: proxies = [], isLoading, error } = useProxyConfigurationList({ enabled: isOpen });
     const createProxy = useCreateProxyConfiguration();
     const updateProxy = useUpdateProxyConfiguration();
     const deleteProxy = useDeleteProxyConfiguration();
@@ -345,14 +345,19 @@ export function ProxyPoolDialog() {
             setOpen(nextOpen);
             if (!nextOpen) setMobileTab('list');
         }}>
-            <DialogContent className="flex h-[100dvh] max-h-none w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0 md:h-auto md:max-h-[90vh] md:w-full md:max-w-5xl md:rounded-3xl md:border">
+            <DialogContent
+                className="flex h-[100dvh] max-h-none w-screen max-w-none sm:max-w-none flex-col overflow-hidden rounded-none border-0 p-0 md:h-auto md:max-h-[90vh] md:w-full md:max-w-5xl md:rounded-3xl md:border"
+                closeButtonClassName="top-[calc(0.875rem+env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] md:top-4 md:right-4"
+            >
+                <DialogTitle className="sr-only">{t('title')}</DialogTitle>
+                <DialogDescription className="sr-only">{t('description')}</DialogDescription>
                 <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:grid md:max-h-[90vh] md:min-h-[620px] md:grid-cols-[1.1fr_0.9fr]">
                     {/* 移动端顶部视图切换条 */}
                     <div className="shrink-0 border-b border-border/60 px-4 pt-[calc(0.875rem+env(safe-area-inset-top))] pb-3 md:hidden">
-                        <div className="flex items-center gap-2 pr-8 text-lg font-semibold">
+                        <h2 className="flex items-center gap-2 pr-8 text-lg font-semibold">
                             <Network className="size-4.5 shrink-0" />
                             <span className="truncate">{t('title')}</span>
-                        </div>
+                        </h2>
                         <div className="mt-2.5 grid grid-cols-2 rounded-xl bg-muted/70 p-1 text-xs font-medium">
                             <button
                                 type="button"
@@ -381,13 +386,13 @@ export function ProxyPoolDialog() {
                         'min-h-0 flex-1 flex-col md:flex md:border-r',
                         mobileTab === 'list' ? 'flex' : 'hidden',
                     )}>
-                        <DialogHeader className="hidden shrink-0 p-6 pb-3 md:flex">
-                            <DialogTitle className="flex items-center gap-2 text-2xl">
+                        <div className="hidden shrink-0 flex-col gap-2 p-6 pb-3 text-left md:flex">
+                            <h2 className="flex items-center gap-2 text-2xl leading-none font-semibold">
                                 <Network className="size-5" />
                                 {t('title')}
-                            </DialogTitle>
-                            <DialogDescription>{t('description')}</DialogDescription>
-                        </DialogHeader>
+                            </h2>
+                            <p className="text-sm text-muted-foreground">{t('description')}</p>
+                        </div>
                         <div className="shrink-0 px-4 pt-3 pb-3 md:px-6 md:pt-0">
                             <Input
                                 value={query}

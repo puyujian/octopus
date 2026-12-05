@@ -74,6 +74,7 @@
       },
       "logFilter": {
         "title": "日誌篩選",
+        "done": "完成",
         "clearAll": "清除篩選",
         "date": {
           "title": "時間範圍",
@@ -180,7 +181,9 @@
       "sortByCount": "次數",
       "sortByTokens": "Tokens",
       "noData": "暫無排行數據",
-      "successRate": "成功率"
+      "successRate": "成功率",
+      "showMore": "展開其餘 {count} 項",
+      "collapse": "收起"
     },
     "groupHealth": {
       "title": "分組健康",
@@ -622,7 +625,9 @@
       "submitting": "建立中..."
     },
     "card": {
-      "empty": "暫無規則"
+      "empty": "暫無規則",
+      "expandMembers": "展開編輯",
+      "collapseMembers": "收起"
     },
     "detail": {
       "actions": {

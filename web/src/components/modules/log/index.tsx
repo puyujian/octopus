@@ -119,6 +119,7 @@ export function Log() {
     const hasMore = liveLogsQuery.hasMore;
     const isLoading = liveLogsQuery.isLoading;
     const isLoadingMore = liveLogsQuery.isLoadingMore;
+    const isFetchNextPageError = liveLogsQuery.isFetchNextPageError;
     const loadMore = liveLogsQuery.loadMore;
     const warning = liveLogsQuery.warning;
     const queryError = liveLogsQuery.queryError;
@@ -232,11 +233,16 @@ export function Log() {
         });
     }, []);
 
-    const canLoadMore = hasMore && !isLoading && !isLoadingMore && logs.length > 0;
+    const canManualLoadMore = hasMore && !isLoading && !isLoadingMore && logs.length > 0;
+    const canAutoLoadMore = canManualLoadMore && !isFetchNextPageError;
     const handleReachEnd = useCallback(() => {
-        if (!canLoadMore) return;
+        if (!canAutoLoadMore) return;
         void loadMore();
-    }, [canLoadMore, loadMore]);
+    }, [canAutoLoadMore, loadMore]);
+    const handleManualLoadMore = useCallback(() => {
+        if (!canManualLoadMore) return;
+        void loadMore();
+    }, [canManualLoadMore, loadMore]);
 
     const refreshIdRef = useRef(0);
     const handleRefresh = useCallback(async () => {
@@ -293,11 +299,11 @@ export function Log() {
                     ) : (
                         <button
                             type="button"
-                            disabled={!canLoadMore}
-                            onClick={handleReachEnd}
+                            disabled={!canManualLoadMore}
+                            onClick={handleManualLoadMore}
                             className="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
                         >
-                            {t('list.loadMore')}
+                            {isFetchNextPageError ? tCommon('retry') : t('list.loadMore')}
                         </button>
                     )}
                 </div>
@@ -311,7 +317,7 @@ export function Log() {
             );
         }
         return null;
-    }, [canLoadMore, handleReachEnd, hasMore, isLoadingMore, logs.length, t]);
+    }, [canManualLoadMore, handleManualLoadMore, hasMore, isFetchNextPageError, isLoadingMore, logs.length, t, tCommon]);
 
     return (
         <div className="flex h-full min-h-0 flex-col gap-2.5 sm:gap-3">
@@ -374,7 +380,7 @@ export function Log() {
                         renderItem={renderLogRow}
                         footer={footer}
                         onReachEnd={handleReachEnd}
-                        reachEndEnabled={canLoadMore}
+                        reachEndEnabled={canAutoLoadMore}
                         reachEndOffset={2}
                     />
                 )}

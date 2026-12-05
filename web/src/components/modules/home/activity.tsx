@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { useTranslations } from 'next-intl';
 import { X } from 'lucide-react';
 import dayjs from 'dayjs';
-import { useIsMobile } from '@/hooks/use-mobile';
+import { useIsCoarseOrSmallScreen, useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
 
 interface StatsDailyData {
@@ -40,6 +40,7 @@ export function Activity() {
     const scrollRef = useRef<HTMLDivElement>(null);
     const t = useTranslations('home.activity');
     const isMobile = useIsMobile();
+    const isTouchLike = useIsCoarseOrSmallScreen();
 
     const [showFullYear, setShowFullYear] = useState(false);
     const [selectedDay, setSelectedDay] = useState<StatsDailyData | null>(null);
@@ -159,7 +160,7 @@ export function Activity() {
                             }
 
                             const level = getActivityLevel(day.formatted?.request_count.raw ?? 0);
-                            const isSelected = isMobile && selectedDay?.dateStr === day.dateStr;
+                            const isSelected = isTouchLike && selectedDay?.dateStr === day.dateStr;
 
                             return (
                                 <button
@@ -172,14 +173,14 @@ export function Activity() {
                                         isSelected && 'ring-2 ring-primary ring-offset-1 ring-offset-card',
                                     )}
                                     onClick={() => {
-                                        if (!isMobile) return;
+                                        if (!isTouchLike) return;
                                         setSelectedDay((prev) => (prev?.dateStr === day.dateStr ? null : day));
                                     }}
-                                    onMouseEnter={!isMobile ? (e) => {
+                                    onMouseEnter={!isTouchLike ? (e) => {
                                         const rect = e.currentTarget.getBoundingClientRect();
                                         setTooltip({ day, x: rect.left + rect.width / 2, y: rect.top, visible: true });
                                     } : undefined}
-                                    onMouseLeave={!isMobile ? () => setTooltip(prev => prev ? { ...prev, visible: false } : null) : undefined}
+                                    onMouseLeave={!isTouchLike ? () => setTooltip(prev => prev ? { ...prev, visible: false } : null) : undefined}
                                     style={{ backgroundColor: level === 0 ? 'var(--muted)' : `color-mix(in oklch, var(--primary) ${level * 25}%, var(--muted))` }}
                                 />
                             );
@@ -188,7 +189,7 @@ export function Activity() {
                 </div>
             </div>
 
-            {isMobile && selectedDay && (
+            {isTouchLike && selectedDay && (
                 <div className="mx-4 mb-3 rounded-xl border border-border/60 bg-muted/35 p-3 text-xs">
                     <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-foreground tabular-nums">
@@ -225,7 +226,7 @@ export function Activity() {
                 </div>
             )}
 
-            {!isMobile && tooltip && typeof document !== 'undefined' && createPortal(
+            {!isTouchLike && tooltip && typeof document !== 'undefined' && createPortal(
                 (() => {
                     const isLeft = tooltip.x < 200;
                     const isRight = tooltip.x > window.innerWidth - 200;

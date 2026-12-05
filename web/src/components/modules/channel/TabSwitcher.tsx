@@ -47,7 +47,7 @@ export function ChannelTabSwitcher({ className }: Props) {
             role="tablist"
             className={cn(
                 'grid w-full grid-cols-2 items-center rounded-xl bg-muted/70 p-1',
-                'md:flex md:w-auto md:items-baseline md:gap-5 md:rounded-none md:bg-transparent md:p-0',
+                'md:flex md:w-auto md:items-center md:gap-5 md:rounded-none md:bg-transparent md:p-0',
                 className,
             )}
         >
@@ -62,7 +62,7 @@ export function ChannelTabSwitcher({ className }: Props) {
                         onClick={() => setActiveTab(value)}
                         className={cn(
                             'relative flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors',
-                            'md:inline-flex md:items-baseline md:rounded-none md:py-0 md:pb-1 md:text-sm',
+                            'md:inline-flex md:items-center md:rounded-none md:py-1.5 md:text-sm',
                             active
                                 ? 'bg-background text-foreground shadow-xs md:bg-transparent md:shadow-none'
                                 : 'text-muted-foreground hover:text-foreground',

@@ -260,7 +260,7 @@ export function AppContainer() {
                         </AnimatePresence>
                     </div>
                     {activeItem === 'channel' && (
-                        <div className="col-span-3 row-start-2 min-w-0 md:col-span-1 md:col-start-3 md:row-start-1 md:self-baseline md:pl-4">
+                        <div className="col-span-3 row-start-2 min-w-0 md:col-span-1 md:col-start-3 md:row-start-1 md:self-center md:pl-4">
                             <ChannelTabSwitcher />
                         </div>
                     )}

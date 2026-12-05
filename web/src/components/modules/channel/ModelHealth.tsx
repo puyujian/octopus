@@ -145,7 +145,10 @@ export function SmartGroupDialog({ targets, open, onOpenChange }: { targets: Cha
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="grid h-[100dvh] max-h-none max-w-none grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-3 overflow-hidden rounded-none border-0 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:h-fit sm:max-h-[88vh] sm:max-w-3xl sm:gap-4 sm:rounded-3xl sm:border sm:p-6">
+            <DialogContent
+                className="grid h-[100dvh] max-h-none max-w-none grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-3 overflow-hidden rounded-none border-0 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:h-fit sm:max-h-[88vh] sm:max-w-3xl sm:gap-4 sm:rounded-3xl sm:border sm:p-6"
+                closeButtonClassName="top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] sm:top-4 sm:right-4"
+            >
                 <DialogHeader className="pr-8 text-left">
                     <DialogTitle>{t('group.title')}</DialogTitle>
                     <DialogDescription>{t('group.description')}</DialogDescription>

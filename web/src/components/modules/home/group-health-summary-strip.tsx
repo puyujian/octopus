@@ -91,8 +91,11 @@ export function GroupHealthSummaryStrip() {
                 </div>
             </section>
 
-            <DialogContent className="flex h-[100dvh] max-h-none w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0 sm:h-[min(88vh,52rem)] sm:w-full sm:max-w-[min(1100px,calc(100vw-1.5rem))] sm:rounded-3xl sm:border sm:border-border/70">
-                <DialogHeader className="shrink-0 border-b border-border/60 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-3 sm:px-5 sm:py-4">
+            <DialogContent
+                className="flex h-[100dvh] max-h-none w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0 sm:h-[min(88vh,52rem)] sm:w-full sm:max-w-[min(1100px,calc(100vw-1.5rem))] sm:rounded-3xl sm:border sm:border-border/70"
+                closeButtonClassName="top-[calc(1rem+env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] sm:top-4 sm:right-4"
+            >
+                <DialogHeader className="shrink-0 border-b border-border/60 px-4 pr-12 pt-[calc(1rem+env(safe-area-inset-top))] pb-3 text-left sm:px-5 sm:pr-12 sm:py-4">
                     <DialogTitle>{t('detailTitle')}</DialogTitle>
                     <DialogDescription>{t('detailDescription')}</DialogDescription>
                 </DialogHeader>

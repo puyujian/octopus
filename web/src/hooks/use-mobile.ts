@@ -43,9 +43,9 @@ function createMediaQueryStore(query: string) {
   }
 }
 
-const mobileMediaStore = createMediaQueryStore(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
+const mobileMediaStore = createMediaQueryStore(`(max-width: ${MOBILE_BREAKPOINT - 0.02}px)`)
 const coarseOrSmallMediaStore = createMediaQueryStore(
-  `(max-width: ${MOBILE_BREAKPOINT - 1}px), (pointer: coarse)`
+  `(max-width: ${MOBILE_BREAKPOINT - 0.02}px), (pointer: coarse)`
 )
 
 export function useIsMobile() {

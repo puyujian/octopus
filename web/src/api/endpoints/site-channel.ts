@@ -453,6 +453,7 @@ function replaceSiteChannelAccount(
 
 function invalidateSiteChannelQueries(queryClient: ReturnType<typeof useQueryClient>) {
     queryClient.invalidateQueries({ queryKey: ['site-channel', 'list'] });
+    queryClient.invalidateQueries({ queryKey: ['logs', 'site-action-targets'] });
 }
 
 function invalidateSiteChannelAndRelated(queryClient: ReturnType<typeof useQueryClient>) {

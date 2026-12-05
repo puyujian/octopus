@@ -624,7 +624,10 @@ export function LogFilterPopover() {
             <>
                 {triggerButton}
                 <Dialog open={open} onOpenChange={setOpen}>
-                    <DialogContent className="flex h-[100dvh] max-h-none w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0">
+                    <DialogContent
+                        className="flex h-[100dvh] max-h-none w-screen max-w-none sm:max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0"
+                        closeButtonClassName="top-[calc(0.875rem+env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))]"
+                    >
                         <DialogHeader className="shrink-0 flex-row items-center justify-between border-b border-border/60 px-4 pt-[calc(0.875rem+env(safe-area-inset-top))] pb-3 pr-12 text-left">
                             <DialogTitle className="text-base font-semibold">
                                 {t('popover.logFilter.title')}
@@ -644,7 +647,7 @@ export function LogFilterPopover() {
                         <div className="shrink-0 border-t border-border/60 bg-background/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                             <Button type="button" className="h-10 w-full rounded-xl" onClick={() => setOpen(false)}>
                                 <Check className="size-4" />
-                                {t('popover.logFilter.title')}
+                                {t('popover.logFilter.done')}
                             </Button>
                         </div>
                     </DialogContent>

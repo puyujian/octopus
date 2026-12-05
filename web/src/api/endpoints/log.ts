@@ -214,7 +214,7 @@ export function useLogSiteActionTargets(ids: number[], enabled = true) {
         initialData: () => ({}),
         staleTime: Infinity,
         refetchOnWindowFocus: false,
-        refetchOnMount: false,
+        refetchOnMount: true,
     });
 
     const stableIds = useMemo(
@@ -422,10 +422,22 @@ export function useLogs(options: UseLogsOptions = {}) {
         }
 
         let cancelled = false;
+        let pausedForHidden = typeof document !== 'undefined' && document.hidden;
         let retryTimer: ReturnType<typeof setTimeout> | null = null;
         let flushTimer: ReturnType<typeof setTimeout> | null = null;
         let retryAttempt = 0;
         const pendingLogs: RelayLog[] = [];
+
+        const clearTimers = () => {
+            if (retryTimer) {
+                clearTimeout(retryTimer);
+                retryTimer = null;
+            }
+            if (flushTimer) {
+                clearTimeout(flushTimer);
+                flushTimer = null;
+            }
+        };
 
         const flushPendingLogs = () => {
             flushTimer = null;
@@ -465,7 +477,8 @@ export function useLogs(options: UseLogsOptions = {}) {
         };
 
         const scheduleReconnect = () => {
-            if (cancelled) return;
+            if (cancelled || pausedForHidden) return;
+            if (retryTimer) clearTimeout(retryTimer);
             const delay = Math.min(30000, 1000 * 2 ** retryAttempt);
             retryAttempt += 1;
             retryTimer = setTimeout(() => {
@@ -475,10 +488,12 @@ export function useLogs(options: UseLogsOptions = {}) {
         };
 
         const connect = async (isReconnect = false) => {
+            if (cancelled || pausedForHidden) return;
             try {
                 const { token } = await apiClient.get<{ token: string }>('/api/v1/log/stream-token', undefined, { timeoutMs: 10000 });
-                if (cancelled) return;
+                if (cancelled || pausedForHidden) return;
 
+                eventSourceRef.current?.close();
                 const eventSource = new EventSource(`${API_BASE_URL}/api/v1/log/stream?token=${encodeURIComponent(token)}`);
                 eventSourceRef.current = eventSource;
 
@@ -510,6 +525,7 @@ export function useLogs(options: UseLogsOptions = {}) {
                 };
 
                 eventSource.onerror = () => {
+                    if (cancelled || pausedForHidden) return;
                     setIsConnected(false);
                     setActiveLogs([]);
                     setError(new Error('SSE_DISCONNECTED'));
@@ -518,19 +534,46 @@ export function useLogs(options: UseLogsOptions = {}) {
                     scheduleReconnect();
                 };
             } catch (e) {
-                if (cancelled) return;
+                if (cancelled || pausedForHidden) return;
                 setError(e instanceof Error ? e : new Error('SSE_TOKEN_FAILED'));
                 logger.error('获取 stream token 失败:', e);
                 scheduleReconnect();
             }
         };
 
-        connect(false);
+        const handleVisibilityChange = () => {
+            if (cancelled || typeof document === 'undefined') return;
+            if (document.hidden) {
+                pausedForHidden = true;
+                clearTimers();
+                pendingLogs.length = 0;
+                eventSourceRef.current?.close();
+                eventSourceRef.current = null;
+                setIsConnected(false);
+                setActiveLogs([]);
+                return;
+            }
+            if (pausedForHidden) {
+                pausedForHidden = false;
+                retryAttempt = 0;
+                connect(true);
+            }
+        };
+
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', handleVisibilityChange);
+        }
+
+        if (!pausedForHidden) {
+            connect(false);
+        }
 
         return () => {
             cancelled = true;
-            if (retryTimer) clearTimeout(retryTimer);
-            if (flushTimer) clearTimeout(flushTimer);
+            if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', handleVisibilityChange);
+            }
+            clearTimers();
             eventSourceRef.current?.close();
             eventSourceRef.current = null;
             setIsConnected(false);
@@ -558,6 +601,7 @@ export function useLogs(options: UseLogsOptions = {}) {
         hasMore: !!logsQuery.hasNextPage,
         isLoading: logsQuery.isLoading,
         isLoadingMore: logsQuery.isFetchingNextPage,
+        isFetchNextPageError: logsQuery.isFetchNextPageError,
         refetch,
         isRefetching: logsQuery.isRefetching,
         loadMore,

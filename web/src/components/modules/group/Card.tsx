@@ -450,9 +450,12 @@ export const GroupCard = memo(function GroupCard({ group }: { group: Group }) {
                             </span>
                             <button
                                 type="button"
+                                aria-expanded={true}
+                                aria-label={t('card.collapseMembers')}
                                 onClick={() => setMobileMembersExpanded(false)}
                                 className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-primary hover:bg-primary/10"
                             >
+                                <span>{t('card.collapseMembers')}</span>
                                 <ChevronUp className="size-3.5" />
                             </button>
                         </div>
@@ -473,7 +476,7 @@ export const GroupCard = memo(function GroupCard({ group }: { group: Group }) {
                     <section className="rounded-xl border border-border/50 bg-muted/25 overflow-hidden">
                         {renderedMembers.length === 0 ? (
                             <div className="px-3 py-3 text-center text-xs text-muted-foreground">
-                                0
+                                {t('card.empty')}
                             </div>
                         ) : (
                             <div className="divide-y divide-border/40">
@@ -506,15 +509,14 @@ export const GroupCard = memo(function GroupCard({ group }: { group: Group }) {
                         {renderedMembers.length > 0 && (
                             <button
                                 type="button"
+                                aria-expanded={false}
+                                aria-label={t('card.expandMembers')}
                                 onClick={() => setMobileMembersExpanded(true)}
                                 className="flex w-full items-center justify-center gap-1 border-t border-border/50 bg-card/60 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
                             >
                                 <ChevronDown className="size-3.5" />
-                                <span className="tabular-nums">
-                                    {renderedMembers.length > 3
-                                        ? `${renderedMembers.length} (+${renderedMembers.length - 3})`
-                                        : `${renderedMembers.length}`}
-                                </span>
+                                <span>{t('card.expandMembers')}</span>
+                                <span className="tabular-nums">({renderedMembers.length})</span>
                             </button>
                         )}
                     </section>

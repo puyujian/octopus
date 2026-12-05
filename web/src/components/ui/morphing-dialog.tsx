@@ -32,6 +32,22 @@ const PORTAL_IGNORED_SLOTS = [
   'alert-dialog-overlay',
 ] as const;
 
+let bodyScrollLockCount = 0;
+
+function lockBodyScroll() {
+  bodyScrollLockCount += 1;
+  if (bodyScrollLockCount === 1) {
+    document.body.classList.add('overflow-hidden');
+  }
+}
+
+function unlockBodyScroll() {
+  bodyScrollLockCount = Math.max(0, bodyScrollLockCount - 1);
+  if (bodyScrollLockCount === 0) {
+    document.body.classList.remove('overflow-hidden');
+  }
+}
+
 export type MorphingDialogContextType = {
   isOpen: boolean;
   setIsOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -352,7 +368,7 @@ function MorphingDialogContent({
     if (!isOpen) return;
 
     const focusReturnTarget = returnFocusRef?.current ?? triggerRef.current;
-    document.body.classList.add('overflow-hidden');
+    lockBodyScroll();
     // Defer focusable-elements scan + focus() to next frame so the open
     // animation can start on the same frame without triggering forced reflow.
     const rafId = window.requestAnimationFrame(() => {
@@ -371,7 +387,7 @@ function MorphingDialogContent({
 
     return () => {
       window.cancelAnimationFrame(rafId);
-      document.body.classList.remove('overflow-hidden');
+      unlockBodyScroll();
       if (focusReturnTarget?.isConnected) {
         focusReturnTarget.focus();
       }

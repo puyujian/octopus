@@ -473,6 +473,7 @@ function WSModeBadge({ log, interactive = true }: { log: RelayLog; interactive?:
 }
 
 function DeferredJsonContentInner({ content, fallbackText, isLoading }: { content: string | undefined; fallbackText: string; isLoading?: boolean }) {
+    const tCommon = useTranslations('common');
     const { resolvedTheme } = useTheme();
     const [shouldRender, setShouldRender] = useState(false);
 
@@ -493,7 +494,7 @@ function DeferredJsonContentInner({ content, fallbackText, isLoading }: { conten
     if (!content) {
         return (
             <pre className="p-3 sm:p-4 text-xs text-muted-foreground whitespace-pre-wrap wrap-break-word leading-relaxed">
-                {isLoading ? 'Loading…' : fallbackText}
+                {isLoading ? tCommon('loading') : fallbackText}
             </pre>
         );
     }
@@ -1210,7 +1211,7 @@ function LogDetailDialogBody({
                                         {getHeadlineInputTokens(displayLog).toLocaleString()} {t('tokens')}
                                     </Badge>
                                 </div>
-                                <div className="flex-1 overflow-auto min-h-0 overscroll-contain touch-pan-y">
+                                <div className="flex-1 overflow-auto min-h-0 overscroll-contain">
                                     <DeferredJsonContent content={displayLog.request_content} fallbackText={t('noRequestContent')} isLoading={detailLoading} />
                                 </div>
                             </div>
@@ -1227,7 +1228,7 @@ function LogDetailDialogBody({
                                         {displayLog.output_tokens.toLocaleString()} {t('tokens')}
                                     </Badge>
                                 </div>
-                                <div className="flex-1 overflow-auto min-h-0 overscroll-contain touch-pan-y">
+                                <div className="flex-1 overflow-auto min-h-0 overscroll-contain">
                                     <DeferredJsonContent content={displayLog.response_content} fallbackText={t('noResponseContent')} isLoading={detailLoading} />
                                 </div>
                             </div>

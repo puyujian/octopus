@@ -133,7 +133,7 @@ export function VirtualizedGrid<T>({
     // 保持 SSR 与客户端首帧初始值一致，避免移动端 hydration mismatch；挂载后由 ResizeObserver 立即更新为真实宽度
     const [containerWidth, setContainerWidth] = useState(1024);
     const containerRef = useRef<HTMLDivElement | null>(null);
-    const reachEndTriggeredRef = useRef(false);
+    const reachEndTriggeredRowCountRef = useRef<number | null>(null);
 
     useEffect(() => {
         const el = containerRef.current;
@@ -185,10 +185,10 @@ export function VirtualizedGrid<T>({
 
         const rowStartIndex = itemRowIndex * columnCount;
         const firstItem = items[rowStartIndex];
-        if (!firstItem) return `row-empty-${rowIndex}`;
+        if (!firstItem) return `row-${layout}-${columnCount}-empty-${rowIndex}`;
 
-        return `row-${String(getItemKey(firstItem, rowStartIndex))}`;
-    }, [hasHeaderRow, headerRowCount, hasFooterRow, itemRowCount, columnCount, items, getItemKey]);
+        return `row-${layout}-${columnCount}-${String(getItemKey(firstItem, rowStartIndex))}`;
+    }, [hasHeaderRow, headerRowCount, hasFooterRow, itemRowCount, layout, columnCount, items, getItemKey]);
 
     // eslint-disable-next-line react-hooks/incompatible-library
     const rowVirtualizer = useVirtualizer({
@@ -202,6 +202,10 @@ export function VirtualizedGrid<T>({
                 : element.getBoundingClientRect().height,
         overscan,
     });
+
+    useEffect(() => {
+        rowVirtualizer.measure();
+    }, [layout, columnCount, gap, estimateItemHeight, rowVirtualizer]);
 
     useImperativeHandle(gridRef, () => ({
         scrollToIndex: (itemIndex, options) => {
@@ -229,20 +233,21 @@ export function VirtualizedGrid<T>({
     }
 
     useEffect(() => {
-        // 加载期间或关闭时重置触发锁，防止单屏未满时完成一页加载后锁死无法继续拉取下一页
-        if (!onReachEnd || !reachEndEnabled || itemRowCount === 0 || lastVisibleItemRow < 0) {
-            reachEndTriggeredRef.current = false;
+        // 清空数据或关闭回调时重置；不在加载态切换时无条件重置，防止下一页失败或空增页触发无限请求风暴
+        if (!onReachEnd || itemRowCount === 0 || lastVisibleItemRow < 0) {
+            reachEndTriggeredRowCountRef.current = null;
             return;
         }
 
         const isNearEnd = lastVisibleItemRow >= itemRowCount - 1 - reachEndOffset;
         if (!isNearEnd) {
-            reachEndTriggeredRef.current = false;
+            reachEndTriggeredRowCountRef.current = null;
             return;
         }
-        if (reachEndTriggeredRef.current) return;
+        if (!reachEndEnabled) return;
+        if (reachEndTriggeredRowCountRef.current === itemRowCount) return;
 
-        reachEndTriggeredRef.current = true;
+        reachEndTriggeredRowCountRef.current = itemRowCount;
         onReachEnd();
     }, [onReachEnd, reachEndEnabled, itemRowCount, reachEndOffset, lastVisibleItemRow]);
 
@@ -272,7 +277,7 @@ export function VirtualizedGrid<T>({
                                         className="absolute left-0 top-0 w-full"
                                         style={{
                                             transform: `translateY(${virtualRow.start}px)`,
-                                            contain: 'layout style',
+                                            contain: 'layout',
                                         }}
                                     >
                                         {header}
@@ -291,7 +296,7 @@ export function VirtualizedGrid<T>({
                                         className="absolute left-0 top-0 w-full"
                                         style={{
                                             transform: `translateY(${virtualRow.start}px)`,
-                                            contain: 'layout style',
+                                            contain: 'layout',
                                         }}
                                     >
                                         {footer}
@@ -311,7 +316,7 @@ export function VirtualizedGrid<T>({
                                     className="absolute left-0 top-0 w-full"
                                     style={{
                                         transform: `translateY(${virtualRow.start}px)`,
-                                        contain: 'layout style',
+                                        contain: 'layout',
                                     }}
                                 >
                                     <VirtualizedRowContent

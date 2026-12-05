@@ -100,6 +100,7 @@ func static(urlPrefix string, fileSystem http.FileSystem, isEmbedded bool) gin.H
 				lookupPath = "/"
 			}
 		}
+		lookupPath = path.Clean("/" + lookupPath)
 
 		f, err := fileSystem.Open(lookupPath)
 		if err != nil {

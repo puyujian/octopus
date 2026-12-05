@@ -74,6 +74,7 @@
       },
       "logFilter": {
         "title": "Log filters",
+        "done": "Done",
         "clearAll": "Clear filters",
         "date": {
           "title": "Time range",
@@ -180,7 +181,9 @@
       "sortByCount": "Count",
       "sortByTokens": "Tokens",
       "noData": "No ranking data",
-      "successRate": "Success Rate"
+      "successRate": "Success Rate",
+      "showMore": "Show {count} more",
+      "collapse": "Collapse"
     },
     "groupHealth": {
       "title": "Group Health",
@@ -622,7 +625,9 @@
       "submitting": "Creating..."
     },
     "card": {
-      "empty": "No rules"
+      "empty": "No rules",
+      "expandMembers": "Manage members",
+      "collapseMembers": "Collapse"
     },
     "detail": {
       "actions": {

@@ -9,6 +9,7 @@ import {
   useState,
   type ComponentProps,
   type DragEvent,
+  type ReactNode,
 } from "react";
 import { useTranslations } from "next-intl";
 import { AnimatePresence, motion } from "motion/react";
@@ -567,6 +568,24 @@ function estimateVisibleSiteCardHeight(item: VisibleSite, expanded: boolean) {
   return 310 + tagRow;
 }
 
+function SiteCardContainer({
+  siteId,
+  onMeasureRef,
+  children,
+}: {
+  siteId: number;
+  onMeasureRef: (siteID: number, node: HTMLElement | null) => void;
+  children: ReactNode;
+}) {
+  const refCallback = useCallback(
+    (node: HTMLElement | null) => {
+      onMeasureRef(siteId, node);
+    },
+    [siteId, onMeasureRef],
+  );
+  return <div ref={refCallback}>{children}</div>;
+}
+
 export function Site() {
   const t = useTranslations();
   const tProxy = useTranslations('proxyPool');
@@ -640,9 +659,6 @@ export function Site() {
   });
   const cardObserversRef = useRef<Map<number, ResizeObserver>>(new Map());
   const cardElementsRef = useRef<Map<number, HTMLElement>>(new Map());
-  const cardMeasureRefCallbacks = useRef<
-    Map<number, (node: HTMLElement | null) => void>
-  >(new Map());
   const accountElementsRef = useRef<Map<number, HTMLElement>>(new Map());
   const [highlightedSiteId, setHighlightedSiteId] = useState<number | null>(
     null,
@@ -771,22 +787,6 @@ export function Site() {
       );
     },
     [],
-  );
-
-  const getSiteCardMeasureRef = useCallback(
-    (siteID: number) => {
-      const existing = cardMeasureRefCallbacks.current.get(siteID);
-      if (existing) {
-        return existing;
-      }
-
-      const callback = (node: HTMLElement | null) => {
-        setSiteCardMeasureRef(siteID, node);
-      };
-      cardMeasureRefCallbacks.current.set(siteID, callback);
-      return callback;
-    },
-    [setSiteCardMeasureRef],
   );
 
   const setAccountElementRef = useCallback(
@@ -1355,7 +1355,6 @@ export function Site() {
   useEffect(() => {
     const observerMap = cardObserversRef.current;
     const elementMap = cardElementsRef.current;
-    const callbackMap = cardMeasureRefCallbacks.current;
     const accountMap = accountElementsRef.current;
     return () => {
       for (const observer of observerMap.values()) {
@@ -1363,7 +1362,6 @@ export function Site() {
       }
       observerMap.clear();
       elementMap.clear();
-      callbackMap.clear();
       accountMap.clear();
     };
   }, []);
@@ -2141,34 +2139,37 @@ export function Site() {
             <div className="grid grid-cols-2 items-start gap-4">
               <div className="space-y-4">
                 {masonryColumns[0].map((item) => (
-                  <div
+                  <SiteCardContainer
                     key={item.site.id}
-                    ref={getSiteCardMeasureRef(item.site.id)}
+                    siteId={item.site.id}
+                    onMeasureRef={setSiteCardMeasureRef}
                   >
                     {renderSiteCard(item)}
-                  </div>
+                  </SiteCardContainer>
                 ))}
               </div>
               <div className="space-y-4">
                 {masonryColumns[1].map((item) => (
-                  <div
+                  <SiteCardContainer
                     key={item.site.id}
-                    ref={getSiteCardMeasureRef(item.site.id)}
+                    siteId={item.site.id}
+                    onMeasureRef={setSiteCardMeasureRef}
                   >
                     {renderSiteCard(item)}
-                  </div>
+                  </SiteCardContainer>
                 ))}
               </div>
             </div>
           ) : (
             <div className="space-y-3">
               {visibleSites.map((item) => (
-                <div
+                <SiteCardContainer
                   key={item.site.id}
-                  ref={getSiteCardMeasureRef(item.site.id)}
+                  siteId={item.site.id}
+                  onMeasureRef={setSiteCardMeasureRef}
                 >
                   {renderSiteCard(item)}
-                </div>
+                </SiteCardContainer>
               ))}
             </div>
           )

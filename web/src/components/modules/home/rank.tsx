@@ -141,18 +141,19 @@ export function Rank({ hideNames = false }: { hideNames?: boolean }) {
                             {hasMoreOnMobile && (
                                 <button
                                     type="button"
+                                    aria-expanded={expanded}
                                     onClick={() => setExpanded((prev) => !prev)}
                                     className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-border/60 bg-muted/30 py-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
                                 >
                                     {expanded ? (
                                         <>
                                             <ChevronUp className="size-3.5" />
-                                            <span>{MOBILE_INITIAL_COUNT} / {activeChannels.length}</span>
+                                            <span>{t('collapse')}</span>
                                         </>
                                     ) : (
                                         <>
                                             <ChevronDown className="size-3.5" />
-                                            <span>+{activeChannels.length - MOBILE_INITIAL_COUNT}</span>
+                                            <span>{t('showMore', { count: activeChannels.length - MOBILE_INITIAL_COUNT })}</span>
                                         </>
                                     )}
                                 </button>

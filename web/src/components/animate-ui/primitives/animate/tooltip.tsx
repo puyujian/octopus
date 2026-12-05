@@ -23,7 +23,7 @@ import { Slot as RadixSlot } from '@radix-ui/react-slot';
 
 import { getStrictContext } from '@/lib/get-strict-context';
 import { Slot, type WithAsChild } from '@/components/animate-ui/primitives/animate/slot';
-import { useIsMobile } from '@/hooks/use-mobile';
+import { useIsCoarseOrSmallScreen } from '@/hooks/use-mobile';
 
 type Side = 'top' | 'bottom' | 'left' | 'right';
 type Align = 'start' | 'center' | 'end';
@@ -107,8 +107,7 @@ function TooltipProvider({
   closeDelay = 300,
   transition = DEFAULT_TOOLTIP_TRANSITION,
 }: TooltipProviderProps) {
-  const isMobile = useIsMobile();
-  const disabled = isMobile;
+  const disabled = useIsCoarseOrSmallScreen();
   const globalId = React.useId();
   const [currentTooltip, setCurrentTooltip] =
     React.useState<TooltipData | null>(null);

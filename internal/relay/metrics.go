@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -43,10 +44,16 @@ type RelayMetrics struct {
 	WSExecMode      *model.RelayLogWSExecMode
 	WSRecovery      *model.RelayLogWSRecovery
 
+	// TransportInputTokens 为实际发送文本内容的 token 估算（不含内嵌二进制数据），
+	// 仅在响应后或日志落盘前延迟计算，避免阻塞发往上游前的热路径。
 	TransportInputTokens *int
 	BillInputTokens      *int
 	CacheReadTokens      *int
 	CacheWriteTokens     *int
+
+	transportPayload        []byte
+	transportModel          string
+	transportTokensComputed bool
 }
 
 func NewRelayMetrics(apiKeyID int, requestModel string, rawBody []byte, req *transformerModel.InternalLLMRequest) *RelayMetrics {
@@ -95,13 +102,33 @@ func (m *RelayMetrics) countOutputText(data []byte) {
 	}
 }
 
+// SetTransportRequestPayload records the final wire payload and extracts
+// reasoning_effort immediately without running BPE tokenization on the
+// pre-upstream hot path. Token estimation is deferred to EnsureTransportInputTokens
+// (invoked at SetInternalResponse / SaveWithChannelStats) after stripping embedded
+// binary payloads.
 func (m *RelayMetrics) SetTransportRequestPayload(payload []byte, modelName string) {
 	if len(payload) == 0 {
 		return
 	}
-	count := tokenizer.CountTokens(string(payload), modelName)
-	m.TransportInputTokens = intPtr(count)
+	m.transportPayload = payload
+	m.transportModel = modelName
+	m.transportTokensComputed = false
+	m.TransportInputTokens = nil
 	m.ReasoningEffort = extractReasoningEffort(payload)
+}
+
+// EnsureTransportInputTokens lazily computes TransportInputTokens from the last
+// recorded transport payload (stripping embedded binary payloads first).
+func (m *RelayMetrics) EnsureTransportInputTokens() {
+	if m == nil || m.transportTokensComputed || len(m.transportPayload) == 0 {
+		return
+	}
+	cleaned := op.StripEmbeddedBinaryForTokenCount(m.transportPayload)
+	count := tokenizer.CountTokens(cleaned, m.transportModel)
+	m.TransportInputTokens = intPtr(count)
+	m.transportTokensComputed = true
+	m.transportPayload = nil
 }
 
 func (m *RelayMetrics) SetWSMode(mode model.RelayLogWSMode) {
@@ -125,15 +152,30 @@ func (m *RelayMetrics) SetWSRecovery(recovery model.RelayLogWSRecovery) {
 	m.WSRecovery = wsRecoveryPtr(recovery)
 }
 
-func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMResponse, actualModel string) {
+// SetObservedInternalResponse records the upstream response and any real usage/cost
+// reported by upstream WITHOUT applying request-side fallback token/cost estimation.
+// Stream/passthrough/WS collectors call this so partial-output failures only bill
+// upstream-reported usage, while successful attempts explicitly invoke FinalizeUsage.
+func (m *RelayMetrics) SetObservedInternalResponse(resp *transformerModel.InternalLLMResponse, actualModel string) {
+	if m == nil {
+		return
+	}
+	m.EnsureTransportInputTokens()
 	m.InternalResponse = resp
-	m.ActualModel = actualModel
+	if trimmed := strings.TrimSpace(actualModel); trimmed != "" {
+		m.ActualModel = trimmed
+	}
 
 	if resp == nil {
 		return
 	}
 
-	inputReported := false
+	priceModel := m.effectivePriceModel(actualModel)
+	m.Stats.InputToken = 0
+	m.Stats.OutputToken = 0
+	m.Stats.InputCost = 0
+	m.Stats.OutputCost = 0
+
 	if usage := resp.Usage; usage != nil {
 		nonCachedInput := usage.BillableNonCachedInput()
 		cacheReadTokens := usage.BillableCacheReadInput()
@@ -144,24 +186,74 @@ func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMRes
 		m.CacheWriteTokens = intPtr(int(cacheWriteTokens))
 		m.Stats.InputToken = usage.PromptTokens
 		m.Stats.OutputToken = usage.CompletionTokens
-		inputReported = usage.EffectiveInputTokens() > 0
 
-		if modelPrice := resolveModelPrice(actualModel); modelPrice != nil {
+		if modelPrice := resolveModelPrice(priceModel); modelPrice != nil {
 			m.Stats.InputCost = (float64(cacheReadTokens)*modelPrice.CacheRead +
 				float64(cacheWriteTokens)*modelPrice.CacheWrite +
 				float64(nonCachedInput)*modelPrice.Input) * 1e-6
 			m.Stats.OutputCost = float64(usage.CompletionTokens) * modelPrice.Output * 1e-6
 		}
 	}
+}
+
+// SetInternalResponse records a confirmed successful response and applies
+// request-side input token/cost fallback when upstream omitted input usage.
+func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMResponse, actualModel string) {
+	if m == nil {
+		return
+	}
+	m.SetObservedInternalResponse(resp, actualModel)
+	if resp == nil {
+		return
+	}
+	m.FinalizeUsage(actualModel)
+}
+
+func (m *RelayMetrics) effectivePriceModel(fallbackModel string) string {
+	if s := strings.TrimSpace(m.ActualModel); s != "" {
+		return s
+	}
+	if s := strings.TrimSpace(fallbackModel); s != "" {
+		return s
+	}
+	return strings.TrimSpace(m.RequestModel)
+}
+
+// FinalizeUsage idempotently computes deferred TransportInputTokens and applies
+// input token/cost fallback for successful requests whose upstream response lacked
+// usage or could not be parsed (e.g. passthrough with missing/incomplete response or
+// non-JSON 2xx compact response). It never overrides upstream-reported input usage
+// (including cache-only input where PromptTokens == 0 and CacheRead/CacheWrite > 0).
+func (m *RelayMetrics) FinalizeUsage(fallbackModel string) {
+	if m == nil {
+		return
+	}
+	m.EnsureTransportInputTokens()
+
+	priceModel := m.effectivePriceModel(fallbackModel)
+	if strings.TrimSpace(m.ActualModel) == "" && priceModel != "" {
+		m.ActualModel = priceModel
+	}
+
+	// Upstream already reported effective input (including cache-only usage).
+	if m.InternalResponse != nil && m.InternalResponse.Usage != nil &&
+		m.InternalResponse.Usage.EffectiveInputTokens() > 0 {
+		return
+	}
+
+	// Idempotent guard: already finalized with non-zero input tokens.
+	if m.Stats.InputToken > 0 {
+		return
+	}
 
 	// 降级：上游未上报 input（usage 缺失，或 usage 中输入侧全为 0）时，用请求侧
 	// 估算的 TransportInputTokens 兜底，使 input token/费用不为 0；output 无法从
 	// 请求侧估算，保持 0。tiktoken 统一用 o200k_base，对 Claude/Gemini 为近似值。
-	if !inputReported && m.TransportInputTokens != nil && *m.TransportInputTokens > 0 {
+	if m.TransportInputTokens != nil && *m.TransportInputTokens > 0 {
 		estimated := int64(*m.TransportInputTokens)
 		m.Stats.InputToken = estimated
 		m.BillInputTokens = intPtr(int(estimated))
-		if modelPrice := resolveModelPrice(actualModel); modelPrice != nil {
+		if modelPrice := resolveModelPrice(priceModel); modelPrice != nil {
 			m.Stats.InputCost = float64(estimated) * modelPrice.Input * 1e-6
 		}
 	}
@@ -172,6 +264,11 @@ func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attemp
 }
 
 func (m *RelayMetrics) SaveWithChannelStats(ctx context.Context, success bool, err error, attempts []model.ChannelAttempt, updateChannelStats bool) {
+	if success {
+		m.FinalizeUsage(m.RequestModel)
+	} else {
+		m.EnsureTransportInputTokens()
+	}
 	if !success && errors.Is(context.Cause(ctx), op.ErrRelayCanceledByAdmin) {
 		err = op.ErrRelayCanceledByAdmin
 	}

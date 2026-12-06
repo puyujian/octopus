@@ -287,14 +287,14 @@ func getStreamToken(c *gin.Context) {
 	resp.Success(c, gin.H{"token": token})
 }
 
+var streamLogHeartbeatInterval = 30 * time.Second
+
 func streamLog(c *gin.Context) {
 	token := c.Query("token")
-	if token == "" || !op.RelayLogStreamTokenVerify(token) {
+	if !op.RelayLogStreamTokenConsume(token) {
 		resp.Error(c, http.StatusUnauthorized, "invalid stream token")
 		return
 	}
-
-	op.RelayLogStreamTokenRevoke(token)
 
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
@@ -310,8 +310,12 @@ func streamLog(c *gin.Context) {
 	c.Writer.Flush()
 
 	ctx := c.Request.Context()
+	shutdownCh := op.RelayLogShutdownChannel()
 	progressTicker := time.NewTicker(time.Second)
 	defer progressTicker.Stop()
+	heartbeatTicker := time.NewTicker(streamLogHeartbeatInterval)
+	defer heartbeatTicker.Stop()
+
 	hadActive := false
 	writeActive := func() bool {
 		active := op.RelayLogActive()
@@ -337,6 +341,13 @@ func streamLog(c *gin.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-shutdownCh:
+			return
+		case <-heartbeatTicker.C:
+			if _, err := c.Writer.Write([]byte(": keepalive\n\n")); err != nil {
+				return
+			}
+			c.Writer.Flush()
 		case <-progressTicker.C:
 			if !writeActive() {
 				return

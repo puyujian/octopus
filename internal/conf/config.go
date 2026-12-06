@@ -11,8 +11,9 @@ import (
 )
 
 type Server struct {
-	Host string `mapstructure:"host"`
-	Port int    `mapstructure:"port"`
+	Host      string `mapstructure:"host"`
+	Port      int    `mapstructure:"port"`
+	MaxBodyMB int    `mapstructure:"max_body_mb"`
 }
 
 type Log struct {
@@ -52,6 +53,16 @@ type Config struct {
 }
 
 var AppConfig Config
+
+const DefaultMaxRelayBodyMB = 64
+
+func MaxRelayBodyBytes() int64 {
+	mb := AppConfig.Server.MaxBodyMB
+	if mb <= 0 {
+		mb = DefaultMaxRelayBodyMB
+	}
+	return int64(mb) << 20
+}
 
 func CacheInitTimeout() time.Duration {
 	seconds := AppConfig.Startup.CacheInitTimeoutSeconds
@@ -101,6 +112,7 @@ func Load(path string) error {
 func setDefaults() {
 	viper.SetDefault("server.host", "0.0.0.0")
 	viper.SetDefault("server.port", 8080)
+	viper.SetDefault("server.max_body_mb", DefaultMaxRelayBodyMB)
 	viper.SetDefault("database.type", "sqlite")
 	viper.SetDefault("database.path", "data/data.db")
 	viper.SetDefault("log.level", "info")

@@ -29,6 +29,13 @@ type channelProber interface {
 // SiteOutlierRetireTask 被动离群退役（POR）控制面任务：
 // 阶段0 恢复探活 → 阶段1 门1窗口评估 → 阶段2 同站佐证 → 阶段3 探活确认 → 软退役。
 func SiteOutlierRetireTask() {
+	SiteOutlierRetireTaskWithContext(context.Background())
+}
+
+func SiteOutlierRetireTaskWithContext(parent context.Context) {
+	if parent == nil {
+		parent = context.Background()
+	}
 	enabled, err := op.SettingGetBool(model.SettingKeyOutlierRetireEnabled)
 	if err != nil || !enabled {
 		return // 总开关关闭：任务已注册，运行时打开即可生效，无需重启
@@ -39,7 +46,7 @@ func SiteOutlierRetireTask() {
 		log.Debugf("site outlier retire task finished, cost: %s", time.Since(startTime))
 	}()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
 	defer cancel()
 
 	cfg := loadOutlierConfig()

@@ -411,13 +411,12 @@ func (p *wsPool) Dial(ctx context.Context, key wsPoolKey, channel *dbmodel.Chann
 		return nil, false, fmt.Errorf("invalid base url for ws: %w", err)
 	}
 
-	// Get HTTP client for proxy settings
-	httpClient, err := helper.ChannelHTTPClientWithContext(ctx, channel)
+	// Get cached WS-specific HTTP client (DisableCompression=true) for proxy settings
+	httpClient, err := helper.ChannelWSHTTPClientWithContext(ctx, channel)
 	if err != nil {
 		p.releaseDial(key)
 		return nil, false, fmt.Errorf("failed to get http client: %w", err)
 	}
-	httpClient = cloneHTTPClientForWSDial(httpClient)
 
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -540,27 +539,6 @@ func wsHeaderSignature(headers http.Header) string {
 		builder.WriteByte('\n')
 	}
 	return builder.String()
-}
-
-func cloneHTTPClientForWSDial(httpClient *http.Client) *http.Client {
-	if httpClient == nil {
-		return nil
-	}
-	clonedClient := *httpClient
-	if transport, ok := httpClient.Transport.(*http.Transport); ok && transport != nil {
-		clonedTransport := transport.Clone()
-		clonedTransport.DisableCompression = true
-		clonedClient.Transport = clonedTransport
-		return &clonedClient
-	}
-	if httpClient.Transport == nil {
-		if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
-			clonedTransport := defaultTransport.Clone()
-			clonedTransport.DisableCompression = true
-			clonedClient.Transport = clonedTransport
-		}
-	}
-	return &clonedClient
 }
 
 // SendResponseCreate sends a response.create message on a WS connection.

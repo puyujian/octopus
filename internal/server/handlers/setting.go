@@ -98,7 +98,7 @@ func setSetting(c *gin.Context) {
 		}
 		if hours > 0 {
 			interval := time.Duration(hours) * time.Hour
-			task.Register(string(setting.Key), interval, false, task.WebDAVBackupTask)
+			task.RegisterContext(string(setting.Key), interval, false, task.WebDAVBackupTaskWithContext)
 			task.Update(string(setting.Key), interval)
 		} else {
 			task.Update(string(setting.Key), 0)

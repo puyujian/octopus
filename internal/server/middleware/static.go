@@ -87,8 +87,12 @@ func static(urlPrefix string, fileSystem http.FileSystem, isEmbedded bool) gin.H
 	var etagCache sync.Map
 
 	return func(c *gin.Context) {
+		if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+			c.Next()
+			return
+		}
 		reqPath := c.Request.URL.Path
-		if strings.HasPrefix(reqPath, "/api") {
+		if reqPath == "/api" || strings.HasPrefix(reqPath, "/api/") || reqPath == "/v1" || strings.HasPrefix(reqPath, "/v1/") {
 			c.Next()
 			return
 		}

@@ -16,36 +16,61 @@ import (
 )
 
 var (
-	jwtSecretOnce sync.Once
-	jwtSecretKey  []byte
+	jwtSecretMu  sync.RWMutex
+	jwtSecretKey []byte
 )
+
+// SetJWTSecret replaces the in-memory JWT signing key (used after password rotation
+// or tests). Passing an empty string clears the cached key so the next call reloads
+// it from persisted settings.
+func SetJWTSecret(secret string) {
+	jwtSecretMu.Lock()
+	if secret == "" {
+		jwtSecretKey = nil
+	} else {
+		jwtSecretKey = []byte(secret)
+	}
+	jwtSecretMu.Unlock()
+}
 
 // getJWTSecret returns the JWT signing key, generating and persisting one if needed.
 func getJWTSecret() []byte {
-	jwtSecretOnce.Do(func() {
-		secret, err := op.SettingGetString(model.SettingKeyJWTSecret)
-		if err == nil && secret != "" {
-			jwtSecretKey = []byte(secret)
-			return
-		}
+	jwtSecretMu.RLock()
+	if len(jwtSecretKey) > 0 {
+		key := append([]byte(nil), jwtSecretKey...)
+		jwtSecretMu.RUnlock()
+		return key
+	}
+	jwtSecretMu.RUnlock()
 
-		// Generate a random 32-byte secret
-		b := make([]byte, 32)
-		if _, err := rand.Read(b); err != nil {
-			// Fallback to legacy method if random generation fails
-			user := op.UserGet()
-			jwtSecretKey = []byte(user.Username + user.Password)
-			log.Warnf("failed to generate random JWT secret, using legacy method")
-			return
-		}
-		generated := base64.RawURLEncoding.EncodeToString(b)
-		if err := op.SettingSetString(model.SettingKeyJWTSecret, generated); err != nil {
-			// If we can't persist, still use the generated key for this session
-			log.Warnf("failed to persist JWT secret: %s", err.Error())
-		}
-		jwtSecretKey = []byte(generated)
-	})
-	return jwtSecretKey
+	jwtSecretMu.Lock()
+	defer jwtSecretMu.Unlock()
+	if len(jwtSecretKey) > 0 {
+		return append([]byte(nil), jwtSecretKey...)
+	}
+
+	secret, err := op.SettingGetString(model.SettingKeyJWTSecret)
+	if err == nil && secret != "" {
+		jwtSecretKey = []byte(secret)
+		return append([]byte(nil), jwtSecretKey...)
+	}
+
+	// Generate a random 32-byte secret
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		// Fallback to legacy method if random generation fails
+		user := op.UserGet()
+		jwtSecretKey = []byte(user.Username + user.Password)
+		log.Warnf("failed to generate random JWT secret, using legacy method")
+		return append([]byte(nil), jwtSecretKey...)
+	}
+	generated := base64.RawURLEncoding.EncodeToString(b)
+	if err := op.SettingSetString(model.SettingKeyJWTSecret, generated); err != nil {
+		// If we can't persist, still use the generated key for this session
+		log.Warnf("failed to persist JWT secret: %s", err.Error())
+	}
+	jwtSecretKey = []byte(generated)
+	return append([]byte(nil), jwtSecretKey...)
 }
 
 func GenerateJWTToken(expiresMin int) (string, string, error) {
@@ -73,10 +98,18 @@ func GenerateJWTToken(expiresMin int) (string, string, error) {
 }
 
 func VerifyJWTToken(token string) bool {
-	jwtToken, err := jwt.Parse(token, func(token *jwt.Token) (interface{}, error) {
-		return getJWTSecret(), nil
-	})
-	if err != nil || !jwtToken.Valid {
+	if token == "" {
+		return false
+	}
+	jwtToken, err := jwt.Parse(
+		token,
+		func(token *jwt.Token) (interface{}, error) {
+			return getJWTSecret(), nil
+		},
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithIssuer(conf.APP_NAME),
+	)
+	if err != nil || jwtToken == nil || !jwtToken.Valid {
 		return false
 	}
 	return true

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bestruirui/octopus/internal/channelroute"
+	"github.com/bestruirui/octopus/internal/conf"
 	"github.com/bestruirui/octopus/internal/helper"
 	dbmodel "github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
@@ -462,15 +463,22 @@ func (ra *relayAttempt) attempt() attemptResult {
 	statusCode, fwdErr := ra.forward()
 
 	// 更新 channel key 状态
+	usedAt := time.Now().Unix()
 	ra.usedKey.StatusCode = statusCode
-	ra.usedKey.LastUseTimeStamp = time.Now().Unix()
+	ra.usedKey.LastUseTimeStamp = usedAt
 
 	if fwdErr == nil {
 		// ====== 成功 ======
 		// Passthrough handlers collect response at stream end via PassthroughConfig.CollectMetrics
 		ra.collectResponse()
-		ra.usedKey.TotalCost += ra.metrics.Stats.InputCost + ra.metrics.Stats.OutputCost
-		op.ChannelKeyUpdate(ra.usedKey)
+		fallbackModel := ""
+		if ra.internalRequest != nil {
+			fallbackModel = ra.internalRequest.Model
+		}
+		ra.metrics.FinalizeUsage(fallbackModel)
+		deltaCost := ra.metrics.Stats.InputCost + ra.metrics.Stats.OutputCost
+		ra.usedKey.TotalCost += deltaCost
+		_ = op.ChannelKeyRecordResult(ra.channel.ID, ra.usedKey.ID, statusCode, usedAt, deltaCost)
 
 		span.End(dbmodel.AttemptSuccess, statusCode, "")
 
@@ -491,10 +499,12 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// ====== 失败 ======
 	if isClientCancellation(ra.requestContext(), fwdErr) {
 		written := ra.streamPayloadWritten.Load()
+		var deltaCost float64
 		if written {
 			ra.collectResponse()
+			deltaCost = ra.metrics.Stats.InputCost + ra.metrics.Stats.OutputCost
 		}
-		op.ChannelKeyUpdate(ra.usedKey)
+		_ = op.ChannelKeyRecordResult(ra.channel.ID, ra.usedKey.ID, statusCode, usedAt, deltaCost)
 		span.End(dbmodel.AttemptFailed, statusCode, fwdErr.Error())
 		return attemptResult{
 			Success:    false,
@@ -505,7 +515,13 @@ func (ra *relayAttempt) attempt() attemptResult {
 		}
 	}
 
-	op.ChannelKeyUpdate(ra.usedKey)
+	written := ra.streamPayloadWritten.Load()
+	var deltaCost float64
+	if written {
+		ra.collectResponse()
+		deltaCost = ra.metrics.Stats.InputCost + ra.metrics.Stats.OutputCost
+	}
+	_ = op.ChannelKeyRecordResult(ra.channel.ID, ra.usedKey.ID, statusCode, usedAt, deltaCost)
 	span.End(dbmodel.AttemptFailed, statusCode, fwdErr.Error())
 
 	// Channel 维度统计
@@ -517,10 +533,6 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// 注意：熔断器记录已移至 Handler() 的同通道重试循环外，
 	// 避免重试期间过早触发熔断
 
-	written := ra.streamPayloadWritten.Load()
-	if written {
-		ra.collectResponse()
-	}
 	firstTokenTimeout := isFirstTokenTimeout(nil, fwdErr)
 	return attemptResult{
 		Success:           false,
@@ -536,16 +548,23 @@ func (ra *relayAttempt) attempt() attemptResult {
 // parseRequest 解析并验证入站请求
 // 返回值中的 rawBody 为客户端原始请求字节，供同格式直通路径重用。
 func parseRequest(inboundType inbound.InboundType, c *gin.Context) ([]byte, *model.InternalLLMRequest, model.Inbound, error) {
-	body, err := io.ReadAll(c.Request.Body)
+	maxBytes := conf.MaxRelayBodyBytes()
+	reader := http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+	body, err := io.ReadAll(reader)
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			resp.Error(c, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body too large (max %d bytes)", maxErr.Limit))
+			return nil, nil, nil, err
+		}
+		resp.Error(c, http.StatusBadRequest, err.Error())
 		return nil, nil, nil, err
 	}
 
 	inAdapter := inbound.Get(inboundType)
 	internalRequest, err := inAdapter.TransformRequest(c.Request.Context(), body)
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.Error(c, http.StatusBadRequest, err.Error())
 		return nil, nil, nil, err
 	}
 
@@ -1672,7 +1691,7 @@ func (ra *relayAttempt) collectResponse() {
 	if actualModel == "" && ra.internalRequest != nil {
 		actualModel = strings.TrimSpace(ra.internalRequest.Model)
 	}
-	ra.metrics.SetInternalResponse(internalResponse, actualModel)
+	ra.metrics.SetObservedInternalResponse(internalResponse, actualModel)
 }
 
 func (ra *relayAttempt) collectOpenAIResponsesPassthroughMetrics(ctx context.Context, rawStream []byte) {

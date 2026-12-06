@@ -16,12 +16,20 @@ var lastSyncModelsTime = time.Now()
 
 // SyncModelsTask 同步模型任务
 func SyncModelsTask() {
+	SyncModelsTaskWithContext(context.Background())
+}
+
+// SyncModelsTaskWithContext 同步模型任务（支持外部上下文取消）
+func SyncModelsTaskWithContext(parent context.Context) {
+	if parent == nil {
+		parent = context.Background()
+	}
 	log.Debugf("sync models task started")
 	startTime := time.Now()
 	defer func() {
 		log.Debugf("sync models task finished, sync time: %s", time.Since(startTime))
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
 	channels, err := op.ChannelList(ctx)
 	if err != nil {

@@ -31,14 +31,14 @@ func Init() {
 	}
 	priceUpdateInterval := time.Duration(priceUpdateIntervalHours) * time.Hour
 	// 注册价格更新任务
-	Register(string(model.SettingKeyModelInfoUpdateInterval), priceUpdateInterval, true, func() {
-		if err := price.UpdateLLMPrice(context.Background()); err != nil {
+	RegisterContext(string(model.SettingKeyModelInfoUpdateInterval), priceUpdateInterval, true, func(ctx context.Context) {
+		if err := price.UpdateLLMPrice(ctx); err != nil {
 			log.Warnf("failed to update price info: %v", err)
 		}
 	})
 
 	// 注册基础URL延迟任务
-	Register(TaskBaseUrlDelay, 24*time.Hour, true, ChannelBaseUrlDelayTask)
+	RegisterContext(TaskBaseUrlDelay, 24*time.Hour, true, ChannelBaseUrlDelayTaskWithContext)
 
 	// 注册LLM同步任务
 	syncLLMIntervalHours, err := op.SettingGetInt(model.SettingKeySyncLLMInterval)
@@ -47,7 +47,7 @@ func Init() {
 		return
 	}
 	syncLLMInterval := time.Duration(syncLLMIntervalHours) * time.Hour
-	Register(string(model.SettingKeySyncLLMInterval), syncLLMInterval, true, SyncModelsTask)
+	RegisterContext(string(model.SettingKeySyncLLMInterval), syncLLMInterval, true, SyncModelsTaskWithContext)
 
 	siteSyncIntervalHours, err := op.SettingGetInt(model.SettingKeySiteSyncInterval)
 	if err != nil {
@@ -55,7 +55,7 @@ func Init() {
 		return
 	}
 	siteSyncInterval := time.Duration(siteSyncIntervalHours) * time.Hour
-	Register(string(model.SettingKeySiteSyncInterval), siteSyncInterval, true, SiteSyncTask)
+	RegisterContext(string(model.SettingKeySiteSyncInterval), siteSyncInterval, true, SiteSyncTaskWithContext)
 
 	siteCheckinIntervalHours, err := op.SettingGetInt(model.SettingKeySiteCheckinInterval)
 	if err != nil {
@@ -63,25 +63,26 @@ func Init() {
 		return
 	}
 	siteCheckinInterval := time.Duration(siteCheckinIntervalHours) * time.Hour
-	Register(string(model.SettingKeySiteCheckinInterval), siteCheckinInterval, true, SiteCheckinTask)
+	RegisterContext(string(model.SettingKeySiteCheckinInterval), siteCheckinInterval, true, SiteCheckinTaskWithContext)
 
-	// 注册统计保存任务
+	// 注册统计保存任务（同时定期落盘 ChannelKey 运行时统计）
 	statsSaveIntervalMinutes, err := op.SettingGetInt(model.SettingKeyStatsSaveInterval)
 	if err != nil {
 		log.Warnf("failed to get stats save interval: %v", err)
 		return
 	}
 	statsSaveInterval := time.Duration(statsSaveIntervalMinutes) * time.Minute
-	Register(TaskStatsSave, statsSaveInterval, false, op.StatsSaveDBTask)
-	// 注册中继日志保存任务
-	Register(TaskRelayLogSave, time.Hour, false, func() {
-		if err := op.RelayLogSaveDBTask(context.Background()); err != nil {
+	RegisterContext(TaskStatsSave, statsSaveInterval, false, op.StatsSaveDBTaskWithContext)
+
+	// 注册中继日志保存与清理任务
+	RegisterContext(TaskRelayLogSave, time.Hour, false, func(ctx context.Context) {
+		if err := op.RelayLogSaveDBTask(ctx); err != nil {
 			log.Warnf("relay log save db task failed: %v", err)
 		}
 	})
 
-	Register(TaskWSAffinityCleanup, 10*time.Minute, false, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	RegisterContext(TaskWSAffinityCleanup, 10*time.Minute, false, func(parent context.Context) {
+		ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 		defer cancel()
 		deleted, err := op.WSResponseAffinityCleanup(ctx, time.Now())
 		if err != nil {
@@ -98,7 +99,7 @@ func Init() {
 	if err != nil || outlierIntervalMinutes <= 0 {
 		outlierIntervalMinutes = 2
 	}
-	Register(string(model.SettingKeyOutlierRetireInterval), time.Duration(outlierIntervalMinutes)*time.Minute, false, SiteOutlierRetireTask)
+	RegisterContext(string(model.SettingKeyOutlierRetireInterval), time.Duration(outlierIntervalMinutes)*time.Minute, false, SiteOutlierRetireTaskWithContext)
 
 	// 注册 WebDAV 自动备份任务（间隔为 0 时不运行）
 	webdavIntervalHours, err := op.SettingGetInt(model.SettingKeyWebDAVBackupInterval)
@@ -106,6 +107,6 @@ func Init() {
 		log.Warnf("failed to get webdav backup interval: %v", err)
 	} else if webdavIntervalHours > 0 {
 		webdavInterval := time.Duration(webdavIntervalHours) * time.Hour
-		Register(string(model.SettingKeyWebDAVBackupInterval), webdavInterval, false, WebDAVBackupTask)
+		RegisterContext(string(model.SettingKeyWebDAVBackupInterval), webdavInterval, false, WebDAVBackupTaskWithContext)
 	}
 }

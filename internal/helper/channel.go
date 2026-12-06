@@ -17,13 +17,29 @@ func ChannelHttpClient(channel *model.Channel) (*http.Client, error) {
 }
 
 func ChannelHTTPClientWithContext(ctx context.Context, channel *model.Channel) (*http.Client, error) {
+	return channelHTTPClientWithOptions(ctx, channel, false)
+}
+
+// ChannelWSHTTPClientWithContext returns a cached http.Client with DisableCompression=true
+// for WebSocket handshakes against the channel's configured proxy mode.
+func ChannelWSHTTPClientWithContext(ctx context.Context, channel *model.Channel) (*http.Client, error) {
+	return channelHTTPClientWithOptions(ctx, channel, true)
+}
+
+func channelHTTPClientWithOptions(ctx context.Context, channel *model.Channel, wsHandshake bool) (*http.Client, error) {
 	if channel == nil {
 		return nil, errors.New("channel is nil")
 	}
 	switch channel.ProxyMode {
 	case "", model.ProxyUsageModeDirect:
+		if wsHandshake {
+			return client.GetWSHTTPClientSystemProxy(false)
+		}
 		return client.GetHTTPClientSystemProxy(false)
 	case model.ProxyUsageModeSystem:
+		if wsHandshake {
+			return client.GetWSHTTPClientSystemProxy(true)
+		}
 		return client.GetHTTPClientSystemProxy(true)
 	case model.ProxyUsageModePool:
 		if channel.ProxyConfigID == nil || *channel.ProxyConfigID <= 0 {
@@ -32,6 +48,9 @@ func ChannelHTTPClientWithContext(ctx context.Context, channel *model.Channel) (
 		proxyURL, err := op.ProxyURLForConfig(*channel.ProxyConfigID, ctx)
 		if err != nil {
 			return nil, err
+		}
+		if wsHandshake {
+			return client.GetWSHTTPClientCustomProxy(proxyURL)
 		}
 		return client.GetHTTPClientCustomProxy(proxyURL)
 	default:

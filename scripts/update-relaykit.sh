@@ -12,8 +12,15 @@ mkdir -p build "$(dirname "$binary_path")"
 exec 9>build/relaykit-update.lock
 flock 9
 
+curl_github_args=(
+    --fail --silent --show-error --location --retry 2 --max-time 30
+)
+if [[ -n ${GITHUB_TOKEN:-} ]]; then
+    curl_github_args+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+fi
+
 revision=$(
-    curl --fail --silent --show-error --location --retry 2 --max-time 30 \
+    curl "${curl_github_args[@]}" \
         'https://api.github.com/repos/QuantumNous/new-api/commits?sha=main&path=relaykit&per_page=1' |
         python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["sha"])'
 )
@@ -75,11 +82,13 @@ if ! cmp -s go.mod "$candidate/original.mod" || ! cmp -s go.sum "$candidate/orig
 fi
 
 health() {
-    local attempt
-    for attempt in {1..25}; do
+    local attempt health_status
+    for attempt in {1..45}; do
+        health_status=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$service" 2>/dev/null || echo unknown)
         if curl --silent --fail --max-time 2 --output /dev/null "$health_url/" &&
             curl --silent --fail --max-time 2 --output /dev/null "$health_url/manifest.json" &&
-            [[ $(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$service") == 'running 0' ]]; then
+            [[ $(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$service") == 'running 0' ]] &&
+            [[ $health_status == 'healthy' || $health_status == 'none' ]]; then
             return 0
         fi
         sleep 1
@@ -91,6 +100,16 @@ if [[ -f $binary_path ]]; then
     cp -p "$binary_path" "$candidate/previous-octopus"
 fi
 previous_tag=$(docker inspect --format '{{.Config.Image}}' "$service")
+
+# Roll rollback tags before rebuilding the local image so two prior healthy images stay tagged.
+if docker image inspect octopus:rollback-1 >/dev/null 2>&1; then
+    prev_rb1=$(docker image inspect --format '{{.Id}}' octopus:rollback-1 2>/dev/null || true)
+    if [[ -n $prev_rb1 && $prev_rb1 != "$current_image" ]]; then
+        docker image tag "$prev_rb1" octopus:rollback-2 || true
+    fi
+fi
+docker image tag "$current_image" octopus:rollback-1 || true
+
 rollback() {
     if [[ -f $candidate/previous-octopus ]]; then
         cp -p "$candidate/previous-octopus" "$binary_path" || return 1
@@ -123,4 +142,5 @@ mv -f "$candidate/go.sum" go.sum
 printf '%s %s\n' "$revision" "$(docker inspect --format '{{.Image}}' "$service")" > "$candidate/deployed"
 mv -f "$candidate/deployed" "$state_file"
 rollback_needed=false
+docker image prune -f >/dev/null 2>&1 || true
 printf 'Deployed RelayKit %s (%s)\n' "$version" "$revision"

@@ -86,13 +86,13 @@ func New(r io.ReadCloser) (*BodyCache, error) {
 
 	n, err := io.Copy(sw, limited)
 	if err != nil {
-		// 出错时确保清理已创建的临时文件
-		_ = sw.Close()
+		// 出错时确保关闭并删除已创建的临时文件
+		sw.CloseAndRemove()
 		return nil, err
 	}
 
 	if n > maxBytes {
-		_ = sw.Close()
+		sw.CloseAndRemove()
 		return nil, &BodyTooLargeError{
 			MaxBytes:    maxBytes,
 			ActualBytes: n,
@@ -353,4 +353,13 @@ func (w *spillWriter) Close() error {
 	err := w.f.Close()
 	w.f = nil
 	return err
+}
+
+// CloseAndRemove closes the spill file handle and deletes any temp file created.
+func (w *spillWriter) CloseAndRemove() {
+	_ = w.Close()
+	if w.tmpPath != "" {
+		_ = os.Remove(w.tmpPath)
+		w.tmpPath = ""
+	}
 }

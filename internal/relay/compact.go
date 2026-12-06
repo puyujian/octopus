@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bestruirui/octopus/internal/conf"
 	"github.com/bestruirui/octopus/internal/helper"
 	dbmodel "github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
@@ -42,9 +44,15 @@ type responsesCompactResponse struct {
 
 // HandleResponsesCompact proxies OpenAI-compatible /responses/compact requests upstream.
 func HandleResponsesCompact(c *gin.Context) {
-	body, err := io.ReadAll(c.Request.Body)
+	reader := http.MaxBytesReader(c.Writer, c.Request.Body, conf.MaxRelayBodyBytes())
+	body, err := io.ReadAll(reader)
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			resp.Error(c, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body too large (max %d bytes)", maxErr.Limit))
+			return
+		}
+		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -187,9 +195,16 @@ func HandleResponsesCompact(c *gin.Context) {
 			}
 		}
 
+		usedAt := time.Now().Unix()
 		usedKey.StatusCode = statusCode
-		usedKey.LastUseTimeStamp = time.Now().Unix()
-		op.ChannelKeyUpdate(usedKey)
+		usedKey.LastUseTimeStamp = usedAt
+		deltaCost := 0.0
+		if success {
+			metrics.FinalizeUsage(requestModel)
+			deltaCost = metrics.Stats.InputCost + metrics.Stats.OutputCost
+			usedKey.TotalCost += deltaCost
+		}
+		_ = op.ChannelKeyRecordResult(channel.ID, usedKey.ID, statusCode, usedAt, deltaCost)
 
 		if success {
 			op.StatsChannelUpdate(channel.ID, dbmodel.StatsMetrics{RequestSuccess: 1})
@@ -283,6 +298,8 @@ func forwardResponsesCompact(c *gin.Context, metrics *RelayMetrics, iter *balanc
 	var compactResp responsesCompactResponse
 	if err := json.Unmarshal(body, &compactResp); err == nil {
 		metrics.SetInternalResponse(compactResponseToInternalResponse(&compactResp), metrics.RequestModel)
+	} else {
+		metrics.FinalizeUsage(metrics.RequestModel)
 	}
 
 	span.End(dbmodel.AttemptSuccess, response.StatusCode, "")

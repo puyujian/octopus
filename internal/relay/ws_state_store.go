@@ -117,5 +117,5 @@ func wsConversationStateTTL(sessionKeepTimeSec int) time.Duration {
 }
 
 func resetWSConversationStateStore() {
-	wsConversationStore = sync.Map{}
+	wsConversationStore.Clear()
 }

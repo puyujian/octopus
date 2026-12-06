@@ -72,7 +72,14 @@ func flushPendingDailyOverrides(ctx context.Context) error {
 }
 
 func StatsSaveDBTask() {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	StatsSaveDBTaskWithContext(context.Background())
+}
+
+func StatsSaveDBTaskWithContext(parent context.Context) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
 	log.Debugf("stats save db task started")
 	startTime := time.Now()
@@ -81,7 +88,9 @@ func StatsSaveDBTask() {
 	}()
 	if err := StatsSaveDB(ctx); err != nil {
 		log.Errorf("stats save db error: %v", err)
-		return
+	}
+	if err := ChannelKeySaveDB(ctx); err != nil {
+		log.Errorf("channel key save db error: %v", err)
 	}
 }
 
@@ -162,8 +171,17 @@ func persistStatsSnapshots(
 	}
 	if len(hourlyStats) > 0 {
 		if result := dbConn.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "hour"}},
-			UpdateAll: true,
+			Columns: []clause.Column{{Name: "hour"}},
+			DoUpdates: clause.AssignmentColumns([]string{
+				"date",
+				"input_token",
+				"output_token",
+				"input_cost",
+				"output_cost",
+				"wait_time",
+				"request_success",
+				"request_failed",
+			}),
 		}).Create(&hourlyStats); result.Error != nil {
 			return result.Error
 		}
@@ -338,7 +356,7 @@ func StatsChannelUpdate(channelID int, metrics model.StatsMetrics) error {
 func StatsHourlyUpdate(metrics model.StatsMetrics) error {
 	now := time.Now()
 	nowHour := now.Hour()
-	todayDate := time.Now().Format("20060102")
+	todayDate := now.Format("20060102")
 
 	statsHourlyCacheLock.Lock()
 	defer statsHourlyCacheLock.Unlock()
@@ -461,7 +479,7 @@ func StatsAPIKeyList() []model.StatsAPIKey {
 func StatsHourlyGet() []model.StatsHourly {
 	now := time.Now()
 	currentHour := now.Hour()
-	todayDate := time.Now().Format("20060102")
+	todayDate := now.Format("20060102")
 
 	statsHourlyCacheLock.RLock()
 	defer statsHourlyCacheLock.RUnlock()

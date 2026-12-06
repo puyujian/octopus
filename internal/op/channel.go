@@ -14,14 +14,23 @@ import (
 	"github.com/bestruirui/octopus/internal/utils/log"
 	"github.com/bestruirui/octopus/internal/utils/xstrings"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var channelCache = cache.New[int, model.Channel](16)
 var channelKeyCache = cache.New[int, model.ChannelKey](16)
 var channelKeyCacheNeedUpdate = make(map[int]struct{})
 var channelKeyCacheNeedUpdateLock sync.Mutex
+var channelKeyRuntimeLock sync.Mutex
+// channelLifecycleMu serializes channel deletion (write lock) against DB-backed
+// cache refreshes/lookups (read lock) so a stale DB read can never resurrect a
+// concurrently deleted channel/key in memory.
+// Lock order: channelLifecycleMu -> channelKeyRuntimeLock -> channelKeyCacheNeedUpdateLock.
+var channelLifecycleMu sync.RWMutex
 var channelModelRoutesLock sync.Mutex
+
+// testChannelAfterDBReadHook is an optional in-package test hook invoked after
+// DB reads complete and before cache mutation under channelLifecycleMu.RLock.
+var testChannelAfterDBReadHook func()
 
 func ChannelList(ctx context.Context) ([]model.Channel, error) {
 	channels := make([]model.Channel, 0, channelCache.Len())
@@ -80,12 +89,191 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 		return err
 	}
 	normalizeChannelProxyFields(channel)
-	channelCache.Set(channel.ID, *channel)
-	for _, k := range channel.Keys {
+	channelKeyRuntimeLock.Lock()
+	replaceChannelCacheLocked(*channel, false)
+	channelKeyRuntimeLock.Unlock()
+	return nil
+}
+
+// mergeCachedChannelKeyRuntimeLocked merges in-memory runtime fields (TotalCost,
+// StatusCode, LastUseTimeStamp) into DB-loaded keys so admin refreshes never clobber
+// unflushed runtime accruals. Caller must hold channelKeyRuntimeLock.
+func mergeCachedChannelKeyRuntimeLocked(ch *model.Channel, oldCh *model.Channel) {
+	if ch == nil || len(ch.Keys) == 0 {
+		return
+	}
+	var oldByID map[int]model.ChannelKey
+	if oldCh != nil && len(oldCh.Keys) > 0 {
+		oldByID = make(map[int]model.ChannelKey, len(oldCh.Keys))
+		for _, okKey := range oldCh.Keys {
+			if okKey.ID != 0 {
+				oldByID[okKey.ID] = okKey
+			}
+		}
+	}
+	for i := range ch.Keys {
+		k := &ch.Keys[i]
+		if k.ID == 0 {
+			continue
+		}
+		cached, ok := channelKeyCache.Get(k.ID)
+		if !ok && oldByID != nil {
+			cached, ok = oldByID[k.ID]
+		}
+		if !ok {
+			continue
+		}
+		if cached.TotalCost > k.TotalCost {
+			k.TotalCost = cached.TotalCost
+		}
+		if cached.LastUseTimeStamp > k.LastUseTimeStamp ||
+			(cached.LastUseTimeStamp == k.LastUseTimeStamp && cached.StatusCode != 0) {
+			k.LastUseTimeStamp = cached.LastUseTimeStamp
+			k.StatusCode = cached.StatusCode
+		}
+	}
+}
+
+// replaceChannelCacheLocked replaces a channel and its keys in memory while preserving
+// unflushed runtime metrics on surviving keys and purging deleted keys from cache and
+// dirty tracking. Caller must hold channelKeyRuntimeLock.
+func replaceChannelCacheLocked(ch model.Channel, mergeRuntime bool) model.Channel {
+	normalizeChannelProxyFields(&ch)
+	ch.Stats = nil
+
+	oldCh, hasOld := channelCache.Get(ch.ID)
+	if mergeRuntime {
+		var oldPtr *model.Channel
+		if hasOld {
+			oldPtr = &oldCh
+		}
+		mergeCachedChannelKeyRuntimeLocked(&ch, oldPtr)
+	}
+
+	// Copy Keys slice so callers reading snapshots cannot mutate cached storage.
+	if len(ch.Keys) > 0 {
+		keysCopy := make([]model.ChannelKey, len(ch.Keys))
+		copy(keysCopy, ch.Keys)
+		ch.Keys = keysCopy
+	}
+
+	surviving := make(map[int]struct{}, len(ch.Keys))
+	for _, k := range ch.Keys {
 		if k.ID != 0 {
+			surviving[k.ID] = struct{}{}
 			channelKeyCache.Set(k.ID, k)
 		}
 	}
+
+	if hasOld && len(oldCh.Keys) > 0 {
+		var removed []int
+		for _, oldK := range oldCh.Keys {
+			if oldK.ID == 0 {
+				continue
+			}
+			if _, ok := surviving[oldK.ID]; !ok {
+				channelKeyCache.Del(oldK.ID)
+				removed = append(removed, oldK.ID)
+			}
+		}
+		if len(removed) > 0 {
+			channelKeyCacheNeedUpdateLock.Lock()
+			for _, id := range removed {
+				delete(channelKeyCacheNeedUpdate, id)
+			}
+			channelKeyCacheNeedUpdateLock.Unlock()
+		}
+	}
+
+	channelCache.Set(ch.ID, ch)
+	return ch
+}
+
+// deleteChannelCacheLocked removes a channel and all its known keys from memory cache
+// and pending dirty-update tracking. Caller must hold channelKeyRuntimeLock.
+func deleteChannelCacheLocked(id int, extraKeys []model.ChannelKey) {
+	keyIDs := make(map[int]struct{}, len(extraKeys))
+	for _, k := range extraKeys {
+		if k.ID != 0 {
+			keyIDs[k.ID] = struct{}{}
+		}
+	}
+	if cached, ok := channelCache.Get(id); ok {
+		for _, k := range cached.Keys {
+			if k.ID != 0 {
+				keyIDs[k.ID] = struct{}{}
+			}
+		}
+	}
+	channelCache.Del(id)
+	if len(keyIDs) > 0 {
+		channelKeyCacheNeedUpdateLock.Lock()
+		for kID := range keyIDs {
+			channelKeyCache.Del(kID)
+			delete(channelKeyCacheNeedUpdate, kID)
+		}
+		channelKeyCacheNeedUpdateLock.Unlock()
+	}
+}
+
+// ChannelKeyRecordResult atomically accumulates runtime usage (deltaCost, statusCode,
+// lastUsedAt) for a channel key without overwriting admin-edited fields, losing
+// concurrent cost increments, or resurrecting deleted channels/keys in cache.
+func ChannelKeyRecordResult(channelID, keyID int, statusCode int, lastUsedAt int64, deltaCost float64) error {
+	if keyID == 0 || channelID == 0 {
+		return fmt.Errorf("invalid channel key")
+	}
+
+	channelKeyRuntimeLock.Lock()
+	defer channelKeyRuntimeLock.Unlock()
+
+	ch, chFound := channelCache.Get(channelID)
+	if !chFound {
+		return fmt.Errorf("channel not found")
+	}
+	keyIdx := -1
+	for i := range ch.Keys {
+		if ch.Keys[i].ID == keyID {
+			keyIdx = i
+			break
+		}
+	}
+	if keyIdx < 0 {
+		return fmt.Errorf("channel key not found")
+	}
+
+	// Start from the latest admin-owned fields on ch.Keys[keyIdx], merging any newer
+	// runtime fields from channelKeyCache.
+	key := ch.Keys[keyIdx]
+	if cached, ok := channelKeyCache.Get(keyID); ok {
+		if cached.TotalCost > key.TotalCost {
+			key.TotalCost = cached.TotalCost
+		}
+		if cached.LastUseTimeStamp > key.LastUseTimeStamp ||
+			(cached.LastUseTimeStamp == key.LastUseTimeStamp && cached.StatusCode != 0) {
+			key.LastUseTimeStamp = cached.LastUseTimeStamp
+			key.StatusCode = cached.StatusCode
+		}
+	}
+
+	if deltaCost != 0 {
+		key.TotalCost += deltaCost
+	}
+	if lastUsedAt >= key.LastUseTimeStamp {
+		key.LastUseTimeStamp = lastUsedAt
+		key.StatusCode = statusCode
+	}
+
+	keys := make([]model.ChannelKey, len(ch.Keys))
+	copy(keys, ch.Keys)
+	keys[keyIdx] = key
+	ch.Keys = keys
+	channelCache.Set(channelID, ch)
+	channelKeyCache.Set(keyID, key)
+
+	channelKeyCacheNeedUpdateLock.Lock()
+	channelKeyCacheNeedUpdate[keyID] = struct{}{}
+	channelKeyCacheNeedUpdateLock.Unlock()
 	return nil
 }
 
@@ -94,21 +282,27 @@ func ChannelKeyUpdate(key model.ChannelKey) error {
 	if key.ID == 0 || key.ChannelID == 0 {
 		return fmt.Errorf("invalid channel key")
 	}
+	channelKeyRuntimeLock.Lock()
+	defer channelKeyRuntimeLock.Unlock()
+
 	ch, ok := channelCache.Get(key.ChannelID)
 	if !ok {
 		return fmt.Errorf("channel not found")
 	}
-	if len(ch.Keys) > 0 {
-		keys := make([]model.ChannelKey, len(ch.Keys))
-		copy(keys, ch.Keys)
-		for i := range keys {
-			if keys[i].ID == key.ID {
-				keys[i] = key
-				break
-			}
+	keyIdx := -1
+	for i := range ch.Keys {
+		if ch.Keys[i].ID == key.ID {
+			keyIdx = i
+			break
 		}
-		ch.Keys = keys
 	}
+	if keyIdx < 0 {
+		return fmt.Errorf("channel key not found")
+	}
+	keys := make([]model.ChannelKey, len(ch.Keys))
+	copy(keys, ch.Keys)
+	keys[keyIdx] = key
+	ch.Keys = keys
 	channelCache.Set(key.ChannelID, ch)
 	channelKeyCache.Set(key.ID, key)
 	channelKeyCacheNeedUpdateLock.Lock()
@@ -117,6 +311,9 @@ func ChannelKeyUpdate(key model.ChannelKey) error {
 	return nil
 }
 func ChannelBaseUrlUpdate(channelID int, baseUrl []model.BaseUrl) error {
+	channelKeyRuntimeLock.Lock()
+	defer channelKeyRuntimeLock.Unlock()
+
 	ch, ok := channelCache.Get(channelID)
 	if !ok {
 		return fmt.Errorf("channel not found")
@@ -133,8 +330,11 @@ func ChannelBaseUrlUpdate(channelID int, baseUrl []model.BaseUrl) error {
 	return nil
 }
 
-// ChannelKeySaveDB 将运行时更新过的 ChannelKey 缓存写入数据库。
+// ChannelKeySaveDB 将运行时更新过的 ChannelKey 运行时统计字段写入数据库。
+// 仅按 ID UPDATE 运行时三列（total_cost / status_code / last_use_time_stamp），
+// 不覆写管理员并发修改的 enabled / channel_key / remark，也不会复活已删除的 key。
 func ChannelKeySaveDB(ctx context.Context) error {
+	channelKeyRuntimeLock.Lock()
 	channelKeyCacheNeedUpdateLock.Lock()
 	keyIDs := make([]int, 0, len(channelKeyCacheNeedUpdate))
 	for id := range channelKeyCacheNeedUpdate {
@@ -143,10 +343,6 @@ func ChannelKeySaveDB(ctx context.Context) error {
 	channelKeyCacheNeedUpdate = make(map[int]struct{})
 	channelKeyCacheNeedUpdateLock.Unlock()
 
-	if len(keyIDs) == 0 {
-		return nil
-	}
-
 	rows := make([]model.ChannelKey, 0, len(keyIDs))
 	for _, id := range keyIDs {
 		k, ok := channelKeyCache.Get(id)
@@ -154,18 +350,36 @@ func ChannelKeySaveDB(ctx context.Context) error {
 			rows = append(rows, k)
 		}
 	}
+	channelKeyRuntimeLock.Unlock()
+
 	if len(rows) == 0 {
 		return nil
 	}
-	if err := db.GetDB().WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "id"}},
-		UpdateAll: true,
-	}).CreateInBatches(&rows, 100).Error; err != nil {
+
+	err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, row := range rows {
+			if err := tx.Model(&model.ChannelKey{}).
+				Where("id = ?", row.ID).
+				Updates(map[string]any{
+					"total_cost":          row.TotalCost,
+					"status_code":         row.StatusCode,
+					"last_use_time_stamp": row.LastUseTimeStamp,
+				}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		channelKeyRuntimeLock.Lock()
 		channelKeyCacheNeedUpdateLock.Lock()
 		for _, id := range keyIDs {
-			channelKeyCacheNeedUpdate[id] = struct{}{}
+			if _, stillCached := channelKeyCache.Get(id); stillCached {
+				channelKeyCacheNeedUpdate[id] = struct{}{}
+			}
 		}
 		channelKeyCacheNeedUpdateLock.Unlock()
+		channelKeyRuntimeLock.Unlock()
 		return err
 	}
 	return nil
@@ -385,16 +599,13 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		return nil, fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
-	// 刷新缓存并返回最新数据
-	if err := channelRefreshCacheByID(req.ID, ctx); err != nil {
+	// 刷新缓存并返回最新数据（在 channelKeyRuntimeLock 下合并未落盘运行时统计）
+	channel, err := channelRefreshCacheByIDSnapshot(req.ID, ctx)
+	if err != nil {
 		return nil, err
 	}
-
-	channel, _ := channelCache.Get(req.ID)
-	normalizeChannelProxyFields(&channel)
-	channelCache.Set(req.ID, channel)
 	resetBalancerStateForChannel(req.ID)
-	return &channel, nil
+	return channel, nil
 }
 
 func pruneChannelModelRoutes(routes model.ChannelModelRoutes, modelNames []string) model.ChannelModelRoutes {
@@ -454,8 +665,7 @@ func ChannelModelRouteLearn(channelID int, modelName string, routeType model2.Ou
 }
 
 func ChannelEnabled(id int, enabled bool, ctx context.Context) error {
-	oldChannel, ok := channelCache.Get(id)
-	if !ok {
+	if _, ok := channelCache.Get(id); !ok {
 		return fmt.Errorf("channel not found")
 	}
 	if _, managed, err := ChannelManagedBinding(id, ctx); err != nil {
@@ -466,24 +676,31 @@ func ChannelEnabled(id int, enabled bool, ctx context.Context) error {
 	if err := db.GetDB().WithContext(ctx).Model(&model.Channel{}).Where("id = ?", id).Update("enabled", enabled).Error; err != nil {
 		return err
 	}
-	oldChannel.Enabled = enabled
-	normalizeChannelProxyFields(&oldChannel)
-	channelCache.Set(id, oldChannel)
+	channelKeyRuntimeLock.Lock()
+	if current, ok := channelCache.Get(id); ok {
+		current.Enabled = enabled
+		normalizeChannelProxyFields(&current)
+		channelCache.Set(id, current)
+	}
+	channelKeyRuntimeLock.Unlock()
 	resetBalancerStateForChannel(id)
 	return nil
 }
 
 func ChannelEnabledManaged(id int, enabled bool, ctx context.Context) error {
-	oldChannel, ok := channelCache.Get(id)
-	if !ok {
+	if _, ok := channelCache.Get(id); !ok {
 		return fmt.Errorf("channel not found")
 	}
 	if err := db.GetDB().WithContext(ctx).Model(&model.Channel{}).Where("id = ?", id).Update("enabled", enabled).Error; err != nil {
 		return err
 	}
-	oldChannel.Enabled = enabled
-	normalizeChannelProxyFields(&oldChannel)
-	channelCache.Set(id, oldChannel)
+	channelKeyRuntimeLock.Lock()
+	if current, ok := channelCache.Get(id); ok {
+		current.Enabled = enabled
+		normalizeChannelProxyFields(&current)
+		channelCache.Set(id, current)
+	}
+	channelKeyRuntimeLock.Unlock()
 	resetBalancerStateForChannel(id)
 	return nil
 }
@@ -514,62 +731,72 @@ func channelDel(id int, ctx context.Context, bypassManagedCheck bool) error {
 		}
 	}
 
-	// 开启事务
-	tx := db.GetDB().WithContext(ctx).Begin()
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
-		}
-	}()
-
-	// 获取所有受影响的 GroupID，用于刷新缓存
+	// Serialize deletion (DB commit + cache purge) against DB-backed refreshes so
+	// no stale DB snapshot from ChannelGetByName / channelRefreshCacheByID can
+	// re-populate cache after commit.
 	var affectedGroupIDs []int
-	if err := tx.Model(&model.GroupItem{}).
-		Where("channel_id = ?", id).
-		Pluck("group_id", &affectedGroupIDs).Error; err != nil {
-		tx.Rollback()
-		return fmt.Errorf("failed to get affected groups: %w", err)
-	}
+	deleteErr := func() error {
+		channelLifecycleMu.Lock()
+		defer channelLifecycleMu.Unlock()
 
-	// 删除所有引用该渠道的 GroupItem
-	if err := tx.Where("channel_id = ?", id).Delete(&model.GroupItem{}).Error; err != nil {
-		tx.Rollback()
-		return fmt.Errorf("failed to delete group items: %w", err)
-	}
+		// 开启事务
+		tx := db.GetDB().WithContext(ctx).Begin()
+		defer func() {
+			if r := recover(); r != nil {
+				tx.Rollback()
+				panic(r)
+			}
+		}()
 
-	// 删除渠道 keys
-	if err := tx.Where("channel_id = ?", id).Delete(&model.ChannelKey{}).Error; err != nil {
-		tx.Rollback()
-		return fmt.Errorf("failed to delete channel keys: %w", err)
-	}
-
-	// 删除统计数据
-	if err := tx.Where("channel_id = ?", id).Delete(&model.StatsChannel{}).Error; err != nil {
-		tx.Rollback()
-		return fmt.Errorf("failed to delete channel stats: %w", err)
-	}
-
-	if err := tx.Where("channel_id = ?", id).Delete(&model.ChannelModelHealth{}).Error; err != nil {
-		tx.Rollback()
-		return fmt.Errorf("failed to delete channel model health: %w", err)
-	}
-
-	// 删除渠道
-	if err := tx.Delete(&model.Channel{}, id).Error; err != nil {
-		tx.Rollback()
-		return fmt.Errorf("failed to delete channel: %w", err)
-	}
-
-	if err := tx.Commit().Error; err != nil {
-		return fmt.Errorf("failed to commit transaction: %w", err)
-	}
-
-	// 删除缓存
-	channelCache.Del(id)
-	for _, k := range ch.Keys {
-		if k.ID != 0 {
-			channelKeyCache.Del(k.ID)
+		// 获取所有受影响的 GroupID，用于刷新缓存
+		if err := tx.Model(&model.GroupItem{}).
+			Where("channel_id = ?", id).
+			Pluck("group_id", &affectedGroupIDs).Error; err != nil {
+			tx.Rollback()
+			return fmt.Errorf("failed to get affected groups: %w", err)
 		}
+
+		// 删除所有引用该渠道的 GroupItem
+		if err := tx.Where("channel_id = ?", id).Delete(&model.GroupItem{}).Error; err != nil {
+			tx.Rollback()
+			return fmt.Errorf("failed to delete group items: %w", err)
+		}
+
+		// 删除渠道 keys
+		if err := tx.Where("channel_id = ?", id).Delete(&model.ChannelKey{}).Error; err != nil {
+			tx.Rollback()
+			return fmt.Errorf("failed to delete channel keys: %w", err)
+		}
+
+		// 删除统计数据
+		if err := tx.Where("channel_id = ?", id).Delete(&model.StatsChannel{}).Error; err != nil {
+			tx.Rollback()
+			return fmt.Errorf("failed to delete channel stats: %w", err)
+		}
+
+		if err := tx.Where("channel_id = ?", id).Delete(&model.ChannelModelHealth{}).Error; err != nil {
+			tx.Rollback()
+			return fmt.Errorf("failed to delete channel model health: %w", err)
+		}
+
+		// 删除渠道
+		if err := tx.Delete(&model.Channel{}, id).Error; err != nil {
+			tx.Rollback()
+			return fmt.Errorf("failed to delete channel: %w", err)
+		}
+
+		if err := tx.Commit().Error; err != nil {
+			return fmt.Errorf("failed to commit transaction: %w", err)
+		}
+
+		// 删除缓存（受 channelLifecycleMu + channelKeyRuntimeLock 保护，避免与并发刷新/记账交错复活）
+		channelKeyRuntimeLock.Lock()
+		deleteChannelCacheLocked(id, ch.Keys)
+		channelKeyRuntimeLock.Unlock()
+		return nil
+	}()
+	if deleteErr != nil {
+		return deleteErr
 	}
 	StatsChannelDel(id)
 	resetBalancerStateForChannel(id)
@@ -692,40 +919,41 @@ func ChannelGetByName(name string, ctx context.Context) (*model.Channel, error) 
 		return nil, fmt.Errorf("channel name is empty")
 	}
 
+	channelLifecycleMu.RLock()
+	defer channelLifecycleMu.RUnlock()
+
 	var channel model.Channel
 	if err := db.GetDB().WithContext(ctx).
 		Preload("Keys").
 		Where("name = ?", trimmed).
 		First(&channel).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			channelKeyRuntimeLock.Lock()
 			for id, cached := range channelCache.GetAll() {
 				if cached.Name != trimmed {
 					continue
 				}
-				channelCache.Del(id)
-				for _, key := range cached.Keys {
-					if key.ID != 0 {
-						channelKeyCache.Del(key.ID)
-					}
-				}
+				deleteChannelCacheLocked(id, cached.Keys)
 			}
+			channelKeyRuntimeLock.Unlock()
 		}
 		return nil, err
 	}
-
-	normalizeChannelProxyFields(&channel)
-	channel.Stats = nil
-	channelCache.Set(channel.ID, channel)
-	for _, k := range channel.Keys {
-		if k.ID != 0 {
-			channelKeyCache.Set(k.ID, k)
-		}
+	if hook := testChannelAfterDBReadHook; hook != nil {
+		hook()
 	}
 
-	return &channel, nil
+	channelKeyRuntimeLock.Lock()
+	merged := replaceChannelCacheLocked(channel, true)
+	channelKeyRuntimeLock.Unlock()
+
+	return &merged, nil
 }
 
 func channelRefreshCache(ctx context.Context) error {
+	channelLifecycleMu.Lock()
+	defer channelLifecycleMu.Unlock()
+
 	channels := []model.Channel{}
 	if err := db.GetDB().WithContext(ctx).
 		Preload("Keys").
@@ -733,43 +961,44 @@ func channelRefreshCache(ctx context.Context) error {
 		log.Warnf("failed to get channels: %v", err)
 		return err
 	}
+	channelKeyRuntimeLock.Lock()
+	channelCache.Clear()
 	channelKeyCache.Clear()
 	channelKeyCacheNeedUpdateLock.Lock()
 	channelKeyCacheNeedUpdate = make(map[int]struct{})
 	channelKeyCacheNeedUpdateLock.Unlock()
 	for _, channel := range channels {
-		normalizeChannelProxyFields(&channel)
-		channelCache.Set(channel.ID, channel)
-		for _, k := range channel.Keys {
-			if k.ID != 0 {
-				channelKeyCache.Set(k.ID, k)
-			}
-		}
+		replaceChannelCacheLocked(channel, false)
 	}
+	channelKeyRuntimeLock.Unlock()
 	return nil
 }
 
 func channelRefreshCacheByID(id int, ctx context.Context) error {
-	if old, ok := channelCache.Get(id); ok {
-		for _, k := range old.Keys {
-			if k.ID != 0 {
-				channelKeyCache.Del(k.ID)
-			}
-		}
-	}
+	_, err := channelRefreshCacheByIDSnapshot(id, ctx)
+	return err
+}
+
+func channelRefreshCacheByIDSnapshot(id int, ctx context.Context) (*model.Channel, error) {
+	channelLifecycleMu.RLock()
+	defer channelLifecycleMu.RUnlock()
+
 	var channel model.Channel
 	if err := db.GetDB().WithContext(ctx).
 		Preload("Keys").
 		First(&channel, id).Error; err != nil {
-		return err
-	}
-	normalizeChannelProxyFields(&channel)
-	channel.Stats = nil
-	channelCache.Set(channel.ID, channel)
-	for _, k := range channel.Keys {
-		if k.ID != 0 {
-			channelKeyCache.Set(k.ID, k)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			channelKeyRuntimeLock.Lock()
+			deleteChannelCacheLocked(id, nil)
+			channelKeyRuntimeLock.Unlock()
 		}
+		return nil, err
 	}
-	return nil
+	if hook := testChannelAfterDBReadHook; hook != nil {
+		hook()
+	}
+	channelKeyRuntimeLock.Lock()
+	merged := replaceChannelCacheLocked(channel, true)
+	channelKeyRuntimeLock.Unlock()
+	return &merged, nil
 }

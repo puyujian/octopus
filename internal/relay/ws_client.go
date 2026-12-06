@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/apperror"
@@ -27,6 +28,104 @@ const (
 	wsClientMaxAge    = 60 * time.Minute
 	wsClientReadLimit = 16 * 1024 * 1024 // 16MB per message
 )
+
+var (
+	downstreamWSMu           sync.Mutex
+	downstreamWSConns        = make(map[*websocket.Conn]context.CancelFunc)
+	downstreamWSShuttingDown bool
+)
+
+// ResetDownstreamWSShutdown re-enables downstream WebSocket registration when
+// starting (or restarting in tests) the HTTP server.
+func ResetDownstreamWSShutdown() {
+	downstreamWSMu.Lock()
+	downstreamWSShuttingDown = false
+	downstreamWSMu.Unlock()
+}
+
+// registerDownstreamWSConn tracks a hijacked downstream WebSocket connection.
+// If server shutdown has already begun, it immediately cancels and closes the
+// connection and returns false so late-upgraded sockets cannot escape shutdown.
+func registerDownstreamWSConn(conn *websocket.Conn, cancel context.CancelFunc) bool {
+	if conn == nil {
+		return false
+	}
+	downstreamWSMu.Lock()
+	if downstreamWSShuttingDown {
+		downstreamWSMu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		_ = conn.CloseNow()
+		return false
+	}
+	downstreamWSConns[conn] = cancel
+	downstreamWSMu.Unlock()
+	return true
+}
+
+func unregisterDownstreamWSConn(conn *websocket.Conn) {
+	if conn == nil {
+		return
+	}
+	downstreamWSMu.Lock()
+	delete(downstreamWSConns, conn)
+	downstreamWSMu.Unlock()
+}
+
+// CloseDownstreamWSConnections latches shutdown state (rejecting any late
+// registrations immediately), then cancels and closes all active hijacked
+// downstream WebSocket connections concurrently during server shutdown.
+// It intentionally uses CloseNow (rather than coder/websocket's Close, which holds
+// closeMu for up to 5-10s waiting on unresponsive peers and cannot be canceled via ctx)
+// so shutdown stays strictly within the caller's deadline budget.
+func CloseDownstreamWSConnections(ctx context.Context) {
+	downstreamWSMu.Lock()
+	downstreamWSShuttingDown = true
+	type connEntry struct {
+		conn   *websocket.Conn
+		cancel context.CancelFunc
+	}
+	snapshot := make([]connEntry, 0, len(downstreamWSConns))
+	for conn, cancel := range downstreamWSConns {
+		snapshot = append(snapshot, connEntry{conn: conn, cancel: cancel})
+		delete(downstreamWSConns, conn)
+	}
+	downstreamWSMu.Unlock()
+
+	if len(snapshot) == 0 {
+		return
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		for _, item := range snapshot {
+			if item.cancel != nil {
+				item.cancel()
+			}
+			if item.conn == nil {
+				continue
+			}
+			wg.Add(1)
+			go func(conn *websocket.Conn) {
+				defer wg.Done()
+				_ = conn.CloseNow()
+			}(item.conn)
+		}
+		wg.Wait()
+	}()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
 
 type wsRelayResult struct {
 	Success           bool
@@ -53,6 +152,10 @@ func HandleWSResponse(c *gin.Context) {
 
 	clientCtx, disconnected := context.WithCancel(c.Request.Context())
 	defer disconnected()
+	if !registerDownstreamWSConn(conn, disconnected) {
+		return
+	}
+	defer unregisterDownstreamWSConn(conn)
 	ctx, cancel := context.WithTimeout(clientCtx, wsClientMaxAge)
 	defer cancel()
 

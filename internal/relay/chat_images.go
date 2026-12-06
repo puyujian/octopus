@@ -116,7 +116,7 @@ func (ra *relayAttempt) forwardChatImages(ctx context.Context) (int, error) {
 	logResponse := *chat
 	omitted := "[image data omitted for storage]"
 	logResponse.Choices = []model.Choice{{Index: 0, Message: &model.Message{Role: "assistant", Content: model.MessageContent{Content: &omitted}}, FinishReason: &finish}}
-	ra.metrics.SetInternalResponse(&logResponse, ra.internalRequest.Model)
+	ra.metrics.SetObservedInternalResponse(&logResponse, ra.internalRequest.Model)
 	ra.responseCollected.Store(true)
 	if err := ra.writeChatImagesResponse(ctx, chat); err != nil {
 		return 0, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,7 +26,10 @@ const (
 	relayLogCleanupBatchSize = 1000
 	relayLogCleanupBatchWait = 30 * time.Millisecond
 	relayLogWriterMaxBatches = 25
+	sqliteIncrementalVacPages = 1000
 )
+
+var relayLogStreamTokenTTL = 60 * time.Second
 
 var relayLogPending = make([]model.RelayLog, 0, relayLogBatchSize)
 var relayLogPendingBytes int64
@@ -42,8 +46,20 @@ var relayLogLastDropWarn atomic.Int64
 var relayLogSubscribers = make(map[chan model.RelayLog]struct{})
 var relayLogSubscribersLock sync.RWMutex
 
-var relayLogStreamTokens = make(map[string]struct{})
-var relayLogStreamTokensLock sync.RWMutex
+var relayLogShutdownMu sync.RWMutex
+var relayLogShutdownCh = make(chan struct{})
+var relayLogShutdownClosed bool
+
+var relayLogStreamTokens = make(map[string]time.Time)
+var relayLogStreamTokensLock sync.Mutex
+
+func pruneExpiredStreamTokensLocked(now time.Time) {
+	for tok, exp := range relayLogStreamTokens {
+		if !now.Before(exp) {
+			delete(relayLogStreamTokens, tok)
+		}
+	}
+}
 
 func RelayLogStreamTokenCreate() (string, error) {
 	bytes := make([]byte, 32)
@@ -51,25 +67,79 @@ func RelayLogStreamTokenCreate() (string, error) {
 		return "", err
 	}
 	token := hex.EncodeToString(bytes)
+	now := time.Now()
 
 	relayLogStreamTokensLock.Lock()
-	relayLogStreamTokens[token] = struct{}{}
+	pruneExpiredStreamTokensLocked(now)
+	relayLogStreamTokens[token] = now.Add(relayLogStreamTokenTTL)
 	relayLogStreamTokensLock.Unlock()
 
 	return token, nil
 }
 
+// RelayLogStreamTokenConsume atomically verifies, expires, and removes a one-time stream token.
+func RelayLogStreamTokenConsume(token string) bool {
+	if token == "" {
+		return false
+	}
+	now := time.Now()
+	relayLogStreamTokensLock.Lock()
+	defer relayLogStreamTokensLock.Unlock()
+	pruneExpiredStreamTokensLocked(now)
+	exp, ok := relayLogStreamTokens[token]
+	if !ok || !now.Before(exp) {
+		delete(relayLogStreamTokens, token)
+		return false
+	}
+	delete(relayLogStreamTokens, token)
+	return true
+}
+
 func RelayLogStreamTokenVerify(token string) bool {
-	relayLogStreamTokensLock.RLock()
-	_, ok := relayLogStreamTokens[token]
-	relayLogStreamTokensLock.RUnlock()
-	return ok
+	if token == "" {
+		return false
+	}
+	now := time.Now()
+	relayLogStreamTokensLock.Lock()
+	defer relayLogStreamTokensLock.Unlock()
+	pruneExpiredStreamTokensLocked(now)
+	exp, ok := relayLogStreamTokens[token]
+	return ok && now.Before(exp)
 }
 
 func RelayLogStreamTokenRevoke(token string) {
 	relayLogStreamTokensLock.Lock()
 	delete(relayLogStreamTokens, token)
 	relayLogStreamTokensLock.Unlock()
+}
+
+// RelayLogShutdownChannel returns a channel closed when the server begins shutting down
+// so active log SSE streams exit promptly instead of exhausting HTTP drain budgets.
+func RelayLogShutdownChannel() <-chan struct{} {
+	relayLogShutdownMu.RLock()
+	ch := relayLogShutdownCh
+	relayLogShutdownMu.RUnlock()
+	return ch
+}
+
+// SignalRelayLogShutdown notifies all active log SSE handlers to close.
+func SignalRelayLogShutdown() {
+	relayLogShutdownMu.Lock()
+	if !relayLogShutdownClosed {
+		close(relayLogShutdownCh)
+		relayLogShutdownClosed = true
+	}
+	relayLogShutdownMu.Unlock()
+}
+
+// ResetRelayLogShutdown resets the shutdown signal (intended for tests and restart lifecycles).
+func ResetRelayLogShutdown() {
+	relayLogShutdownMu.Lock()
+	if relayLogShutdownClosed {
+		relayLogShutdownCh = make(chan struct{})
+		relayLogShutdownClosed = false
+	}
+	relayLogShutdownMu.Unlock()
 }
 
 func RelayLogSubscribe() chan model.RelayLog {
@@ -88,12 +158,13 @@ func RelayLogUnsubscribe(ch chan model.RelayLog) {
 }
 
 func notifySubscribers(relayLog model.RelayLog) {
+	light := relayLogLightCopy(relayLog)
 	relayLogSubscribersLock.RLock()
 	defer relayLogSubscribersLock.RUnlock()
 
 	for ch := range relayLogSubscribers {
 		select {
-		case ch <- relayLog:
+		case ch <- light:
 		default:
 		}
 	}
@@ -306,6 +377,7 @@ func RelayLogAdd(ctx context.Context, relayLog model.RelayLog) error {
 	if err != nil {
 		return err
 	}
+	SanitizeRelayLogContent(&relayLog)
 	relayLog.PopulateDerivedMetrics()
 	notifySubscribers(relayLog)
 	appendRelayLogRecent(relayLog)
@@ -404,8 +476,40 @@ func relayLogCleanup(ctx context.Context) error {
 	}
 	if deletedRows > 0 {
 		log.Debugw("relay_log.cleanup", "deleted_rows", deletedRows, "batch_count", batchCount, "duration", time.Since(start).String())
+		maybeIncrementalVacuumSQLite(ctx, dbConn)
 	}
 	return nil
+}
+
+// maybeIncrementalVacuumSQLite reclaims up to sqliteIncrementalVacPages freelist
+// pages when running on SQLite with auto_vacuum = INCREMENTAL (2). It is a no-op
+// on other dialects or when auto_vacuum is NONE (0) / FULL (1).
+func maybeIncrementalVacuumSQLite(ctx context.Context, dbConn *gorm.DB) bool {
+	if dbConn == nil || dbConn.Dialector == nil || dbConn.Dialector.Name() != "sqlite" {
+		return false
+	}
+	var mode int
+	if err := dbConn.WithContext(ctx).Raw("PRAGMA auto_vacuum").Scan(&mode).Error; err != nil {
+		log.Debugw("relay_log.incremental_vacuum.probe_failed", "error", err.Error())
+		return false
+	}
+	if mode != 2 {
+		return false
+	}
+	rows, err := dbConn.WithContext(ctx).Raw(fmt.Sprintf("PRAGMA incremental_vacuum(%d)", sqliteIncrementalVacPages)).Rows()
+	if err != nil {
+		log.Warnw("relay_log.incremental_vacuum.failed", "error", err.Error())
+		return false
+	}
+	for rows.Next() {
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		log.Warnw("relay_log.incremental_vacuum.failed", "error", err.Error())
+		return false
+	}
+	_ = rows.Close()
+	return true
 }
 
 type RelayLogStatusFilter string
@@ -1083,6 +1187,7 @@ func RelayLogClear(ctx context.Context) error {
 	}
 	if deletedRows > 0 {
 		log.Debugw("relay_log.clear", "deleted_rows", deletedRows, "batch_count", batchCount, "duration", time.Since(start).String())
+		maybeIncrementalVacuumSQLite(ctx, dbConn)
 	}
 	return nil
 }

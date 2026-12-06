@@ -5,6 +5,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/bestruirui/octopus/internal/client"
 	"github.com/bestruirui/octopus/internal/conf"
 	"github.com/bestruirui/octopus/internal/db"
 	"github.com/bestruirui/octopus/internal/op"
@@ -20,10 +21,12 @@ import (
 var cfgFile string
 
 // ensureIndexShutdownGrace 是 shutdown 时给 relay-log-ensure-indexes goroutine
-// 自我退出留的最长时间。docker stop 默认 grace period 10s，给 SQLite 的
-// sqlite3_interrupt 留出 ~3s 应对正在进行的 CREATE INDEX，其它时间留给后续
-// shutdown hook（db.Close 等）。
-const ensureIndexShutdownGrace = 3 * time.Second
+// 自我退出留的最长时间。
+const (
+	ensureIndexShutdownGrace = 3 * time.Second
+	backfillShutdownGrace    = 3 * time.Second
+	taskShutdownGrace        = 5 * time.Second
+)
 
 var startCmd = &cobra.Command{
 	Use:   "start",
@@ -44,6 +47,13 @@ var startCmd = &cobra.Command{
 			log.Errorf("database init error: %v", err)
 			os.Exit(1)
 		}
+		// shutdown.Register is LIFO (last registered runs first):
+		//   1. Interrupt background CREATE INDEX / backfill
+		//   2. Drain HTTP server (stopping SSE + downstream WS first) while upstream WS pool stays alive
+		//   3. Close upstream WS pool and idle HTTP client connections
+		//   4. Stop background scheduled tasks
+		//   5. Persist stats & channel key caches, then stop & flush relay log writer
+		//   6. Close database last
 		shutdown.Register(db.Close)
 
 		if err := op.InitCache(); err != nil {
@@ -51,6 +61,7 @@ var startCmd = &cobra.Command{
 			shutdown.Shutdown()
 			os.Exit(1)
 		}
+
 		relayLogWriterCtx, stopRelayLogWriter := context.WithCancel(context.Background())
 		shutdown.Register(func() error {
 			stopRelayLogWriter()
@@ -66,25 +77,52 @@ var startCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
+		taskCtx, stopTasksCancel := context.WithCancel(context.Background())
+		shutdown.Register(func() error {
+			stopTasksCancel()
+			ctx, cancel := context.WithTimeout(context.Background(), taskShutdownGrace)
+			defer cancel()
+			if err := task.Stop(ctx); err != nil {
+				log.Warnf("task runner did not exit within %s: %v", taskShutdownGrace, err)
+			}
+			return nil
+		})
+
+		shutdown.Register(func() error {
+			relay.CloseUpstreamWSPool()
+			client.CloseIdleConnections()
+			return nil
+		})
+
 		if err := server.Start(); err != nil {
 			log.Errorf("server start error: %v", err)
 			shutdown.Shutdown()
 			os.Exit(1)
 		}
 		shutdown.Register(server.Close)
-		shutdown.Register(func() error {
-			relay.CloseUpstreamWSPool()
-			return nil
-		})
 
 		safe.Go("relay-log-writer", func() {
 			op.RelayLogWriterRun(relayLogWriterCtx)
 		})
 
 		task.Init()
-		safe.Go("task-runner", task.RUN)
+		task.Start(taskCtx)
+
+		backfillCtx, stopBackfill := context.WithCancel(context.Background())
+		backfillDone := make(chan struct{})
+		shutdown.Register(func() error {
+			stopBackfill()
+			select {
+			case <-backfillDone:
+				return nil
+			case <-time.After(backfillShutdownGrace):
+				log.Warnf("stats-site-model-backfill did not exit within %s; continuing shutdown anyway", backfillShutdownGrace)
+				return nil
+			}
+		})
 		safe.Go("stats-site-model-backfill", func() {
-			op.StatsSiteModelBackfill(cmd.Context())
+			defer close(backfillDone)
+			op.StatsSiteModelBackfill(backfillCtx)
 		})
 
 		// relay-log-ensure-indexes 是一个有限任务，但 CREATE INDEX 期间会持有
@@ -93,8 +131,7 @@ var startCmd = &cobra.Command{
 		//   2. 进行中的 CREATE INDEX 通过 GORM/database/sql 的 ctx 链路传到
 		//      modernc.org/sqlite 的 sqlite3_interrupt，SQLite 在下一个安全检查点
 		//      放弃当前操作。
-		//   3. shutdown.Register 等 goroutine 真正 return，再让 db.Close 关连接。
-		//      最多等 ensureIndexShutdownGrace；超时只 warn 不挂，避免 docker stop 被卡。
+		//   3. shutdown.Register 等 goroutine 真正 return，再让后续 hook（server/db.Close）执行。
 		ensureIndexCtx, stopEnsureIndexes := context.WithCancel(context.Background())
 		ensureIndexDone := make(chan struct{})
 		shutdown.Register(func() error {

@@ -215,8 +215,9 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		statusCode, written, usage, upstreamCT, fwdErr := imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, group.ParamOverride, metrics, item.ModelName, hb)
 
 		// 更新 channel key 状态
+		usedAt := time.Now().Unix()
 		usedKey.StatusCode = statusCode
-		usedKey.LastUseTimeStamp = time.Now().Unix()
+		usedKey.LastUseTimeStamp = usedAt
 
 		if fwdErr == nil {
 			// ====== 成功 ======
@@ -226,8 +227,9 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 			}
 			metrics.ResponseContent = buildImagesResponseContentForLog(stream, upstreamCT, usage)
 
-			usedKey.TotalCost += metrics.Stats.InputCost + metrics.Stats.OutputCost
-			op.ChannelKeyUpdate(usedKey)
+			deltaCost := metrics.Stats.InputCost + metrics.Stats.OutputCost
+			usedKey.TotalCost += deltaCost
+			_ = op.ChannelKeyRecordResult(channel.ID, usedKey.ID, statusCode, usedAt, deltaCost)
 
 			span.End(model.AttemptSuccess, statusCode, "")
 
@@ -247,7 +249,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		}
 
 		// ====== 失败 ======
-		op.ChannelKeyUpdate(usedKey)
+		_ = op.ChannelKeyRecordResult(channel.ID, usedKey.ID, statusCode, usedAt, 0)
 		span.End(model.AttemptFailed, statusCode, fwdErr.Error())
 		if isClientCancellation(ctx, fwdErr) {
 			metrics.SaveWithChannelStats(ctx, false, fwdErr, iter.Attempts(), false)

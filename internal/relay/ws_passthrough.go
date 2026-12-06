@@ -413,5 +413,5 @@ func (ra *relayAttempt) applyWSPassthroughStats(stats *wsPassthroughStats) {
 		Usage:                   stats.Usage,
 		RawResponsesOutputItems: stats.RawOutput,
 	}
-	ra.metrics.SetInternalResponse(resp, modelName)
+	ra.metrics.SetObservedInternalResponse(resp, modelName)
 }

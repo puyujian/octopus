@@ -1,11 +1,15 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/conf"
+	"github.com/bestruirui/octopus/internal/op"
+	"github.com/bestruirui/octopus/internal/relay"
 	"github.com/bestruirui/octopus/internal/relay/bodycache"
 	_ "github.com/bestruirui/octopus/internal/server/handlers"
 	"github.com/bestruirui/octopus/internal/server/middleware"
@@ -18,6 +22,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const (
+	serverReadHeaderTimeout = 10 * time.Second
+	serverIdleTimeout       = 120 * time.Second
+	serverMaxHeaderBytes    = 1 << 20 // 1 MiB
+	serverShutdownTimeout   = 45 * time.Second
+)
+
 var httpSrv http.Server
 
 func Start() error {
@@ -26,6 +37,9 @@ func Start() error {
 	} else {
 		gin.SetMode(gin.ReleaseMode)
 	}
+
+	op.ResetRelayLogShutdown()
+	relay.ResetDownstreamWSShutdown()
 
 	// 启动时清理 Images 请求体临时文件（失败仅告警，不阻断启动）
 	tmpDir := bodycache.TmpDirFromEnv()
@@ -53,18 +67,38 @@ func Start() error {
 	r.Use(middleware.Cors())
 	r.Use(middleware.StaticEmbed("/", static.StaticFS))
 
-	router.RegisterAll(r)
+	if err := router.RegisterAll(r); err != nil {
+		return err
+	}
 
-	httpSrv.Addr = fmt.Sprintf("%s:%d", conf.AppConfig.Server.Host, conf.AppConfig.Server.Port)
-	httpSrv.Handler = r
+	httpSrv = http.Server{
+		Addr:              fmt.Sprintf("%s:%d", conf.AppConfig.Server.Host, conf.AppConfig.Server.Port),
+		Handler:           r,
+		ReadHeaderTimeout: serverReadHeaderTimeout,
+		IdleTimeout:       serverIdleTimeout,
+		MaxHeaderBytes:    serverMaxHeaderBytes,
+	}
 	safe.Go("http-listen", func() {
-		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Errorf("http server listen and serve error: %v", err)
 		}
 	})
 	return nil
 }
 
+// Close stops accepting new connections, signals long-lived log SSE and hijacked
+// downstream WebSocket sessions to close, and drains in-flight HTTP requests up to
+// serverShutdownTimeout before falling back to a forced close.
 func Close() error {
-	return httpSrv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), serverShutdownTimeout)
+	defer cancel()
+
+	op.SignalRelayLogShutdown()
+	relay.CloseDownstreamWSConnections(ctx)
+
+	if err := httpSrv.Shutdown(ctx); err != nil {
+		log.Warnf("http server graceful shutdown did not finish within %s (%v); forcing close", serverShutdownTimeout, err)
+		return httpSrv.Close()
+	}
+	return nil
 }

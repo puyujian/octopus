@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"strings"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/utils/log"
@@ -10,6 +11,13 @@ import (
 type LoggerConfig struct {
 	Enabled       bool
 	SlowThreshold time.Duration
+}
+
+func isSlowLogExempt(path string, contentType string) bool {
+	if strings.HasPrefix(path, "/v1/") || path == "/api/v1/log/stream" {
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "text/event-stream")
 }
 
 func Logger(cfg LoggerConfig) gin.HandlerFunc {
@@ -24,7 +32,9 @@ func Logger(cfg LoggerConfig) gin.HandlerFunc {
 
 		latency := time.Since(start)
 		status := c.Writer.Status()
-		shouldLog := cfg.Enabled || status >= 500 || latency >= cfg.SlowThreshold || len(c.Errors) > 0
+		isSlow := latency >= cfg.SlowThreshold && !isSlowLogExempt(path, c.Writer.Header().Get("Content-Type"))
+		hasError := status >= 500 || len(c.Errors) > 0
+		shouldLog := cfg.Enabled || hasError || isSlow
 		if !shouldLog {
 			return
 		}
@@ -45,9 +55,9 @@ func Logger(cfg LoggerConfig) gin.HandlerFunc {
 		}
 
 		switch {
-		case status >= 500 || len(c.Errors) > 0:
+		case hasError:
 			log.Warnw("http.request", fields...)
-		case latency >= cfg.SlowThreshold:
+		case isSlow:
 			log.Warnw("http.slow", fields...)
 		default:
 			if cfg.Enabled {

@@ -689,8 +689,8 @@ export const LogCard = memo(function LogCard({
             aria-haspopup="dialog"
             onClick={(event) => onSelect(log, event.currentTarget)}
             className={cn(
-                'group block w-full overflow-hidden rounded-2xl border bg-card p-3 text-left transition-[transform,border-color,background-color,box-shadow] duration-150 ease-out sm:rounded-3xl sm:p-4',
-                'hover:border-primary/35 active:scale-[0.985] active:bg-muted/40 md:hover:-translate-y-0.5 md:hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+                'group block w-full overflow-hidden rounded-2xl border bg-card p-3 text-left transition-[transform,border-color,background-color] duration-150 ease-out sm:rounded-3xl sm:p-4',
+                'hover:border-primary/35 active:scale-[0.985] active:bg-muted/40 md:hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
                 hasError ? 'border-destructive/40 bg-destructive/[0.025]' : 'border-border',
             )}
         >

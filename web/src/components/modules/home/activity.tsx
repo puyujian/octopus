@@ -195,46 +195,44 @@ export function Activity() {
                 {isTouchLike && selectedDay && (
                     <motion.div
                         key="activity-selected-day"
-                        initial={{ opacity: 0, height: 0, y: -4 }}
-                        animate={{ opacity: 1, height: 'auto', y: 0 }}
-                        exit={{ opacity: 0, height: 0, y: -4 }}
-                        transition={{ duration: 0.22, ease: EASING.easeOutExpo }}
-                        className="overflow-hidden"
+                        initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                        transition={{ duration: 0.18, ease: EASING.easeOutExpo }}
+                        className="mx-4 mb-3 rounded-xl border border-border/60 bg-muted/35 p-3 text-xs"
                     >
-                        <div className="mx-4 mb-3 rounded-xl border border-border/60 bg-muted/35 p-3 text-xs">
-                            <div className="flex items-center justify-between gap-2">
-                                <span className="font-semibold text-foreground tabular-nums">
-                                    {formatDateLabel(selectedDay.dateStr)}
-                                </span>
-                                <button
-                                    type="button"
-                                    aria-label="Close"
-                                    onClick={() => setSelectedDay(null)}
-                                    className="rounded-md p-0.5 text-muted-foreground hover:text-foreground transition-[color,transform] duration-150 active:scale-90"
-                                >
-                                    <X className="size-3.5" />
-                                </button>
-                            </div>
-                            {selectedDay.formatted ? (
-                                <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 tabular-nums">
-                                    {[
-                                        { labelKey: 'requestCount', ...selectedDay.formatted.request_count },
-                                        { labelKey: 'waitTime', ...selectedDay.formatted.wait_time },
-                                        { labelKey: 'totalToken', ...selectedDay.formatted.total_token },
-                                        { labelKey: 'totalCost', ...selectedDay.formatted.total_cost },
-                                    ].map((item) => (
-                                        <div key={item.labelKey} className="flex items-baseline justify-between gap-2">
-                                            <span className="truncate text-muted-foreground">{t(item.labelKey)}</span>
-                                            <span className="font-medium text-foreground shrink-0">
-                                                {item.formatted.value}{item.formatted.unit}
-                                            </span>
-                                        </div>
-                                    ))}
-                                </div>
-                            ) : (
-                                <p className="mt-1.5 text-muted-foreground">{t('noData')}</p>
-                            )}
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-foreground tabular-nums">
+                                {formatDateLabel(selectedDay.dateStr)}
+                            </span>
+                            <button
+                                type="button"
+                                aria-label="Close"
+                                onClick={() => setSelectedDay(null)}
+                                className="rounded-md p-0.5 text-muted-foreground hover:text-foreground transition-[color,transform] duration-150 active:scale-90"
+                            >
+                                <X className="size-3.5" />
+                            </button>
                         </div>
+                        {selectedDay.formatted ? (
+                            <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 tabular-nums">
+                                {[
+                                    { labelKey: 'requestCount', ...selectedDay.formatted.request_count },
+                                    { labelKey: 'waitTime', ...selectedDay.formatted.wait_time },
+                                    { labelKey: 'totalToken', ...selectedDay.formatted.total_token },
+                                    { labelKey: 'totalCost', ...selectedDay.formatted.total_cost },
+                                ].map((item) => (
+                                    <div key={item.labelKey} className="flex items-baseline justify-between gap-2">
+                                        <span className="truncate text-muted-foreground">{t(item.labelKey)}</span>
+                                        <span className="font-medium text-foreground shrink-0">
+                                            {item.formatted.value}{item.formatted.unit}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        ) : (
+                            <p className="mt-1.5 text-muted-foreground">{t('noData')}</p>
+                        )}
                     </motion.div>
                 )}
             </AnimatePresence>

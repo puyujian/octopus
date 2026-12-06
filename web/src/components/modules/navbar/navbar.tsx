@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
 import { useNavStore, type NavItem } from "@/components/modules/navbar"
 import { ROUTES } from "@/route/config"
 import { usePreload } from "@/route/use-preload"
-import { EASING, ENTRANCE_VARIANTS, SPRING } from "@/lib/animations/fluid-transitions"
+import { EASING, SPRING } from "@/lib/animations/fluid-transitions"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/animate-ui/components/animate/tooltip"
 import { useIsMobile } from "@/hooks/use-mobile"
 
@@ -30,10 +30,9 @@ export function NavBar() {
                     "md:rounded-3xl md:border md:border-sidebar-border md:bg-sidebar md:backdrop-blur-none",
                     "md:pt-3 md:pb-3 md:pl-3 md:pr-3 md:shadow-sm"
                 )}
-                variants={isMobile ? undefined : ENTRANCE_VARIANTS.navbar}
-                initial={isMobile ? { opacity: 0, y: 14 } : "initial"}
-                animate={isMobile ? { opacity: 1, y: 0 } : "animate"}
-                transition={isMobile ? { duration: 0.26, ease: EASING.easeOutExpo } : undefined}
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ duration: 0.24, ease: EASING.easeOutExpo }}
             >
                 {ROUTES.map((route, index) => {
                     const isActive = activeItem === route.id

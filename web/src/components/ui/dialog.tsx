@@ -38,7 +38,7 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/50",
+        "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 motion-reduce:animate-none fixed inset-0 z-50 bg-black/50",
         className
       )}
       {...props}
@@ -68,7 +68,7 @@ function DialogContent({
           // A non-`none` transform on this element makes it the containing block for
           // `position: fixed` descendants — which re-anchors @hello-pangea/dnd's drag
           // clone and produces visible drag-misalignment inside dialogs.
-          "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 m-auto z-50 grid h-fit max-h-[calc(100vh-2rem)] w-full max-w-[calc(100%-2rem)] gap-4 rounded-lg border p-6 shadow-lg duration-200 ease-out sm:max-w-lg",
+          "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 motion-reduce:animate-none fixed inset-0 m-auto z-50 grid h-fit max-h-[calc(100vh-2rem)] w-full max-w-[calc(100%-2rem)] gap-4 rounded-lg border p-6 shadow-lg duration-200 ease-out sm:max-w-lg",
           mobileSheet === "md"
             ? "max-md:data-[state=open]:slide-in-from-bottom-8 max-md:data-[state=closed]:slide-out-to-bottom-8 md:data-[state=closed]:zoom-out-95 md:data-[state=open]:zoom-in-95"
             : mobileSheet === "sm"

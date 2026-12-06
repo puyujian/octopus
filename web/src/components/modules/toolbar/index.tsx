@@ -1,6 +1,6 @@
 'use client';
 
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ArrowDownWideNarrow,
     ArrowDownZA,
@@ -146,6 +146,8 @@ export function Toolbar() {
     const [createDialogOpen, setCreateDialogOpen] = useState(false);
     const [createDialogPageSnapshot, setCreateDialogPageSnapshot] = useState<'channel' | 'group' | 'model' | null>(null);
     const [autoGroupDialogOpen, setAutoGroupDialogOpen] = useState(false);
+    const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
+    const restoreSearchFocusPageRef = useRef<ToolbarPage | null>(null);
 
     if (prevActiveItem !== activeItem) {
         setPrevActiveItem(activeItem);
@@ -156,6 +158,31 @@ export function Toolbar() {
     }
 
     const searchExpanded = expandedSearchItem === toolbarItem;
+
+    useEffect(() => {
+        if (!searchExpanded && !isMobile && restoreSearchFocusPageRef.current !== null) {
+            const targetPage = restoreSearchFocusPageRef.current;
+            restoreSearchFocusPageRef.current = null;
+            if (targetPage !== toolbarItem) return;
+            const raf = window.requestAnimationFrame(() => {
+                searchTriggerRef.current?.focus();
+            });
+            return () => window.cancelAnimationFrame(raf);
+        }
+    }, [searchExpanded, isMobile, toolbarItem]);
+
+    const closeSearchAndRestoreFocus = useCallback((page: ToolbarPage) => {
+        restoreSearchFocusPageRef.current = page;
+        setSearchTerm(page, '');
+        setExpandedSearchItem(null);
+    }, [setSearchTerm]);
+
+    const handleSearchExitComplete = useCallback(() => {
+        const targetPage = restoreSearchFocusPageRef.current;
+        restoreSearchFocusPageRef.current = null;
+        if (!targetPage || targetPage !== toolbarItem) return;
+        searchTriggerRef.current?.focus();
+    }, [toolbarItem]);
 
     const openCreateDialog = useCallback((page: 'channel' | 'group' | 'model') => {
         setCreateDialogPageSnapshot(page);
@@ -277,6 +304,7 @@ export function Toolbar() {
                     <div className="h-9 w-9 md:relative">
                         {!searchExpanded ? (
                             <motion.button
+                                ref={searchTriggerRef}
                                 type="button"
                                 layoutId={isMobile ? undefined : 'search-box'}
                                 aria-label={t('search')}
@@ -297,7 +325,7 @@ export function Toolbar() {
                                 )}
                             </motion.button>
                         ) : null}
-                        <AnimatePresence>
+                        <AnimatePresence onExitComplete={handleSearchExitComplete}>
                             {searchExpanded ? (
                                 <motion.div
                                     key="search-expanded"
@@ -323,8 +351,7 @@ export function Toolbar() {
                                         onChange={(e) => setSearchTerm(toolbarItem, e.target.value)}
                                         onKeyDown={(e) => {
                                             if (e.key === 'Escape') {
-                                                setSearchTerm(toolbarItem, '');
-                                                setExpandedSearchItem(null);
+                                                closeSearchAndRestoreFocus(toolbarItem);
                                             }
                                         }}
                                         autoFocus
@@ -333,10 +360,7 @@ export function Toolbar() {
                                     <button
                                         type="button"
                                         aria-label={t('clearSearch')}
-                                        onClick={() => {
-                                            setSearchTerm(toolbarItem, '');
-                                            setExpandedSearchItem(null);
-                                        }}
+                                        onClick={() => closeSearchAndRestoreFocus(toolbarItem)}
                                         className="p-1 md:p-0.5 rounded shrink-0 text-muted-foreground hover:text-foreground transition-[color,transform] duration-150 active:scale-90"
                                     >
                                         <X className="size-4 md:size-3.5" />

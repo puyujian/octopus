@@ -7,6 +7,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { type Group, useDeleteGroup, useUpdateGroup, useToggleGroupPin } from '@/api/endpoints/group';
 import { useModelChannelList } from '@/api/endpoints/model';
 import { useTranslations } from 'next-intl';
+import { EASING } from '@/lib/animations/fluid-transitions';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/common/Toast';
 import { CopyIconButton } from '@/components/common/CopyButton';
@@ -442,85 +443,101 @@ export const GroupCard = memo(function GroupCard({ group }: { group: Group }) {
             <GroupHealthBadge groupId={group.id} />
 
             {isMobile ? (
-                mobileMembersExpanded ? (
-                    <section className="rounded-xl border border-border/50 bg-muted/30 overflow-hidden relative">
-                        <div className="flex items-center justify-between border-b border-border/50 bg-card/70 px-3 py-1.5 text-xs">
-                            <span className="font-medium text-muted-foreground tabular-nums">
-                                {renderedMembers.length}
-                            </span>
-                            <button
-                                type="button"
-                                aria-expanded={true}
-                                aria-label={t('card.collapseMembers')}
-                                onClick={() => setMobileMembersExpanded(false)}
-                                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-primary hover:bg-primary/10"
-                            >
-                                <span>{t('card.collapseMembers')}</span>
-                                <ChevronUp className="size-3.5" />
-                            </button>
-                        </div>
-                        <div className="h-72 relative">
-                            <MemberList
-                                members={renderedMembers}
-                                onReorder={handleReorder}
-                                onRemove={handleRemoveMember}
-                                onWeightChange={handleWeightChange}
-                                autoScrollOnAdd={false}
-                                showWeight={group.mode === GroupMode.Weighted}
-                                reorderDisabled={updateGroup.isPending && !pendingOrder}
-                                chainTouchScroll
-                            />
-                        </div>
-                    </section>
-                ) : (
-                    <section className="rounded-xl border border-border/50 bg-muted/25 overflow-hidden">
-                        {renderedMembers.length === 0 ? (
-                            <div className="px-3 py-3 text-center text-xs text-muted-foreground">
-                                {t('card.empty')}
+                <AnimatePresence mode="wait" initial={false}>
+                    {mobileMembersExpanded ? (
+                        <motion.section
+                            key="members-expanded"
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -4 }}
+                            transition={{ duration: 0.18, ease: EASING.easeOutExpo }}
+                            className="rounded-xl border border-border/50 bg-muted/30 overflow-hidden relative"
+                        >
+                            <div className="flex items-center justify-between border-b border-border/50 bg-card/70 px-3 py-1.5 text-xs">
+                                <span className="font-medium text-muted-foreground tabular-nums">
+                                    {renderedMembers.length}
+                                </span>
+                                <button
+                                    type="button"
+                                    aria-expanded={true}
+                                    aria-label={t('card.collapseMembers')}
+                                    onClick={() => setMobileMembersExpanded(false)}
+                                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-primary hover:bg-primary/10 transition-[background-color,transform] duration-150 active:scale-95"
+                                >
+                                    <span>{t('card.collapseMembers')}</span>
+                                    <ChevronUp className="size-3.5" />
+                                </button>
                             </div>
-                        ) : (
-                            <div className="divide-y divide-border/40">
-                                {renderedMembers.slice(0, 3).map((member, index) => (
-                                    <div
-                                        key={member.id}
-                                        className={cn(
-                                            'flex items-center gap-2 px-2.5 py-1.5 text-xs',
-                                            !member.enabled && 'opacity-55',
-                                        )}
-                                    >
-                                        <span className="w-4 shrink-0 text-[10px] font-medium tabular-nums text-muted-foreground">
-                                            {index + 1}
-                                        </span>
-                                        <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                                            {member.name}
-                                        </span>
-                                        <span className="max-w-[7rem] shrink-0 truncate rounded-md bg-background/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                                            {member.channel_name}
-                                        </span>
-                                        {group.mode === GroupMode.Weighted && (
-                                            <span className="shrink-0 text-[10px] font-medium tabular-nums text-primary">
-                                                ×{member.weight ?? 1}
+                            <div className="h-72 relative">
+                                <MemberList
+                                    members={renderedMembers}
+                                    onReorder={handleReorder}
+                                    onRemove={handleRemoveMember}
+                                    onWeightChange={handleWeightChange}
+                                    autoScrollOnAdd={false}
+                                    showWeight={group.mode === GroupMode.Weighted}
+                                    reorderDisabled={updateGroup.isPending && !pendingOrder}
+                                    chainTouchScroll
+                                />
+                            </div>
+                        </motion.section>
+                    ) : (
+                        <motion.section
+                            key="members-collapsed"
+                            initial={{ opacity: 0, y: 4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -4 }}
+                            transition={{ duration: 0.16, ease: EASING.easeOutExpo }}
+                            className="rounded-xl border border-border/50 bg-muted/25 overflow-hidden"
+                        >
+                            {renderedMembers.length === 0 ? (
+                                <div className="px-3 py-3 text-center text-xs text-muted-foreground">
+                                    {t('card.empty')}
+                                </div>
+                            ) : (
+                                <div className="divide-y divide-border/40">
+                                    {renderedMembers.slice(0, 3).map((member, index) => (
+                                        <div
+                                            key={member.id}
+                                            className={cn(
+                                                'flex items-center gap-2 px-2.5 py-1.5 text-xs',
+                                                !member.enabled && 'opacity-55',
+                                            )}
+                                        >
+                                            <span className="w-4 shrink-0 text-[10px] font-medium tabular-nums text-muted-foreground">
+                                                {index + 1}
                                             </span>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                        {renderedMembers.length > 0 && (
-                            <button
-                                type="button"
-                                aria-expanded={false}
-                                aria-label={t('card.expandMembers')}
-                                onClick={() => setMobileMembersExpanded(true)}
-                                className="flex w-full items-center justify-center gap-1 border-t border-border/50 bg-card/60 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                            >
-                                <ChevronDown className="size-3.5" />
-                                <span>{t('card.expandMembers')}</span>
-                                <span className="tabular-nums">({renderedMembers.length})</span>
-                            </button>
-                        )}
-                    </section>
-                )
+                                            <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                                                {member.name}
+                                            </span>
+                                            <span className="max-w-[7rem] shrink-0 truncate rounded-md bg-background/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                                {member.channel_name}
+                                            </span>
+                                            {group.mode === GroupMode.Weighted && (
+                                                <span className="shrink-0 text-[10px] font-medium tabular-nums text-primary">
+                                                    ×{member.weight ?? 1}
+                                                </span>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                            {renderedMembers.length > 0 && (
+                                <button
+                                    type="button"
+                                    aria-expanded={false}
+                                    aria-label={t('card.expandMembers')}
+                                    onClick={() => setMobileMembersExpanded(true)}
+                                    className="flex w-full items-center justify-center gap-1 border-t border-border/50 bg-card/60 py-1.5 text-xs font-medium text-muted-foreground transition-[color,transform] duration-150 hover:text-foreground active:scale-[0.98]"
+                                >
+                                    <ChevronDown className="size-3.5" />
+                                    <span>{t('card.expandMembers')}</span>
+                                    <span className="tabular-nums">({renderedMembers.length})</span>
+                                </button>
+                            )}
+                        </motion.section>
+                    )}
+                </AnimatePresence>
             ) : (
                 <section className="rounded-xl border border-border/50 bg-muted/30 overflow-hidden relative h-101">
                     <MemberList

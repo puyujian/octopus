@@ -20,7 +20,7 @@ export function Home() {
                 <PageWrapper childLayout={false} className="space-y-4 sm:space-y-6">
                     <div ref={dashboard} className="space-y-4 sm:space-y-6 bg-background">
                         <div className="flex justify-end gap-2" data-share-exclude>
-                            <button type="button" className="grid size-10 place-items-center rounded-xl border border-border bg-card"
+                            <button type="button" className="grid size-10 place-items-center rounded-xl border border-border bg-card transition-[transform,color,background-color,border-color] duration-150 hover:bg-muted/60 active:scale-95"
                                 aria-label={t('hideChannelName')} aria-pressed={hideNames} title={t('hideChannelName')}
                                 onClick={() => setHideNames((value) => !value)}>
                                 {hideNames ? <EyeOff className="size-4" /> : <Eye className="size-4" />}

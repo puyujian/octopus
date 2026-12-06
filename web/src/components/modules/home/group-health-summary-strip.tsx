@@ -92,6 +92,7 @@ export function GroupHealthSummaryStrip() {
             </section>
 
             <DialogContent
+                mobileSheet="sm"
                 className="flex h-[100dvh] max-h-none w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0 sm:h-[min(88vh,52rem)] sm:w-full sm:max-w-[min(1100px,calc(100vw-1.5rem))] sm:rounded-3xl sm:border sm:border-border/70"
                 closeButtonClassName="top-[calc(1rem+env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] sm:top-4 sm:right-4"
             >

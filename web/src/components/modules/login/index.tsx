@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from "react"
-import { motion } from "motion/react"
+import { AnimatePresence, motion } from "motion/react"
 import { useTranslations } from 'next-intl'
+import { EASING } from "@/lib/animations/fluid-transitions"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -72,11 +73,21 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
       transition={{ duration: 0.2 }}
       className="min-h-dvh flex items-center justify-center px-5 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] text-foreground"
     >
-      <div className="w-full max-w-sm space-y-8">
-        <header className="flex flex-col items-center gap-3">
+      <motion.div
+        initial={{ opacity: 0, y: 16, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.32, ease: EASING.easeOutExpo }}
+        className="w-full max-w-sm space-y-8"
+      >
+        <motion.header
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.36, ease: EASING.easeOutExpo, delay: 0.04 }}
+          className="flex flex-col items-center gap-3"
+        >
           <Logo size={48} />
           <h1 className="text-2xl font-bold">Octopus</h1>
-        </header>
+        </motion.header>
 
         <Tabs value={mode} onValueChange={handleModeChange}>
           <TabsList className="flex p-1 bg-muted rounded-2xl">
@@ -159,14 +170,26 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
               </TabsContent>
             </TabsContents>
 
-            {error && <FieldDescription className="text-destructive">{error}</FieldDescription>}
+            <AnimatePresence initial={false}>
+              {error && (
+                <motion.div
+                  key={error}
+                  initial={{ opacity: 0, y: -4, x: 0 }}
+                  animate={{ opacity: 1, y: 0, x: [0, -6, 6, -4, 4, 0] }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.34, ease: EASING.easeOutCubic }}
+                >
+                  <FieldDescription className="text-destructive">{error}</FieldDescription>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             <Button type="submit" disabled={isPending} className="w-full">
               {isPending ? t('button.loading') : t('button.submit')}
             </Button>
           </form>
         </Tabs>
-      </div>
+      </motion.div>
     </motion.div>
   )
 }

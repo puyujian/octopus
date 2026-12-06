@@ -25,7 +25,7 @@ function getDiminishingDelay(index: number): number {
 /**
  * 通用页面包装器：
  * - 保持桌面端与移动端 DOM 拓扑一致（避免断点变化导致子树重挂载）
- * - 移动端自动关闭 layout 与进场 stagger 延迟，直出内容零等待
+ * - 移动端采用轻快纯 GPU 合成（opacity + translateY）短级联入场并关闭 layout 测量，兼具丝滑质感与零回流开销
  */
 export function PageWrapper({
   children,
@@ -42,18 +42,18 @@ export function PageWrapper({
 
   return (
     <motion.div className={className}>
-      <AnimatePresence initial={!isMobile}>
+      <AnimatePresence initial={true}>
         {childArray.map((child, index) => {
           const key = isValidElement(child) ? child.key : index;
 
           return (
             <motion.div
               key={key}
-              initial={isMobile ? false : { opacity: 0, y: 20 }}
+              initial={isMobile ? { opacity: 0, y: 10 } : { opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               exit={
                 isMobile
-                  ? { opacity: 0, transition: { duration: 0 } }
+                  ? { opacity: 0, transition: { duration: 0.14 } }
                   : {
                       opacity: 0,
                       scale: 0.95,
@@ -62,7 +62,11 @@ export function PageWrapper({
               }
               transition={
                 isMobile
-                  ? { duration: 0 }
+                  ? {
+                      duration: 0.24,
+                      ease: EASING.easeOutExpo,
+                      delay: Math.min(index * 0.035, 0.14),
+                    }
                   : {
                       duration: 0.4,
                       ease: EASING.easeOutExpo,

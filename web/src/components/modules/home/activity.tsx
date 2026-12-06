@@ -3,10 +3,12 @@
 import { useStatsDaily, type StatsDailyFormatted } from '@/api/endpoints/stats';
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { useTranslations } from 'next-intl';
 import { X } from 'lucide-react';
 import dayjs from 'dayjs';
 import { useIsCoarseOrSmallScreen, useIsMobile } from '@/hooks/use-mobile';
+import { EASING } from '@/lib/animations/fluid-transitions';
 import { cn } from '@/lib/utils';
 
 interface StatsDailyData {
@@ -168,9 +170,9 @@ export function Activity() {
                                     type="button"
                                     aria-label={formatDateLabel(day.dateStr)}
                                     className={cn(
-                                        'rounded-[3px] sm:rounded-sm cursor-pointer sm:transition-transform sm:hover:scale-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                                        'rounded-[3px] sm:rounded-sm cursor-pointer transition-transform duration-150 active:scale-125 sm:hover:scale-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
                                         compactMode && 'aspect-square w-full',
-                                        isSelected && 'ring-2 ring-primary ring-offset-1 ring-offset-card',
+                                        isSelected && 'ring-2 ring-primary ring-offset-1 ring-offset-card scale-110',
                                     )}
                                     onClick={() => {
                                         if (!isTouchLike) return;
@@ -189,42 +191,53 @@ export function Activity() {
                 </div>
             </div>
 
-            {isTouchLike && selectedDay && (
-                <div className="mx-4 mb-3 rounded-xl border border-border/60 bg-muted/35 p-3 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-foreground tabular-nums">
-                            {formatDateLabel(selectedDay.dateStr)}
-                        </span>
-                        <button
-                            type="button"
-                            aria-label="Close"
-                            onClick={() => setSelectedDay(null)}
-                            className="rounded-md p-0.5 text-muted-foreground hover:text-foreground"
-                        >
-                            <X className="size-3.5" />
-                        </button>
-                    </div>
-                    {selectedDay.formatted ? (
-                        <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 tabular-nums">
-                            {[
-                                { labelKey: 'requestCount', ...selectedDay.formatted.request_count },
-                                { labelKey: 'waitTime', ...selectedDay.formatted.wait_time },
-                                { labelKey: 'totalToken', ...selectedDay.formatted.total_token },
-                                { labelKey: 'totalCost', ...selectedDay.formatted.total_cost },
-                            ].map((item) => (
-                                <div key={item.labelKey} className="flex items-baseline justify-between gap-2">
-                                    <span className="truncate text-muted-foreground">{t(item.labelKey)}</span>
-                                    <span className="font-medium text-foreground shrink-0">
-                                        {item.formatted.value}{item.formatted.unit}
-                                    </span>
+            <AnimatePresence initial={false}>
+                {isTouchLike && selectedDay && (
+                    <motion.div
+                        key="activity-selected-day"
+                        initial={{ opacity: 0, height: 0, y: -4 }}
+                        animate={{ opacity: 1, height: 'auto', y: 0 }}
+                        exit={{ opacity: 0, height: 0, y: -4 }}
+                        transition={{ duration: 0.22, ease: EASING.easeOutExpo }}
+                        className="overflow-hidden"
+                    >
+                        <div className="mx-4 mb-3 rounded-xl border border-border/60 bg-muted/35 p-3 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-foreground tabular-nums">
+                                    {formatDateLabel(selectedDay.dateStr)}
+                                </span>
+                                <button
+                                    type="button"
+                                    aria-label="Close"
+                                    onClick={() => setSelectedDay(null)}
+                                    className="rounded-md p-0.5 text-muted-foreground hover:text-foreground transition-[color,transform] duration-150 active:scale-90"
+                                >
+                                    <X className="size-3.5" />
+                                </button>
+                            </div>
+                            {selectedDay.formatted ? (
+                                <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 tabular-nums">
+                                    {[
+                                        { labelKey: 'requestCount', ...selectedDay.formatted.request_count },
+                                        { labelKey: 'waitTime', ...selectedDay.formatted.wait_time },
+                                        { labelKey: 'totalToken', ...selectedDay.formatted.total_token },
+                                        { labelKey: 'totalCost', ...selectedDay.formatted.total_cost },
+                                    ].map((item) => (
+                                        <div key={item.labelKey} className="flex items-baseline justify-between gap-2">
+                                            <span className="truncate text-muted-foreground">{t(item.labelKey)}</span>
+                                            <span className="font-medium text-foreground shrink-0">
+                                                {item.formatted.value}{item.formatted.unit}
+                                            </span>
+                                        </div>
+                                    ))}
                                 </div>
-                            ))}
+                            ) : (
+                                <p className="mt-1.5 text-muted-foreground">{t('noData')}</p>
+                            )}
                         </div>
-                    ) : (
-                        <p className="mt-1.5 text-muted-foreground">{t('noData')}</p>
-                    )}
-                </div>
-            )}
+                    </motion.div>
+                )}
+            </AnimatePresence>
 
             {!isTouchLike && tooltip && typeof document !== 'undefined' && createPortal(
                 (() => {

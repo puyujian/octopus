@@ -2,11 +2,14 @@
 
 import { useChannelList } from '@/api/endpoints/channel';
 import { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { useTranslations } from 'next-intl';
-import { ChevronDown, ChevronUp, TrendingUp } from 'lucide-react';
+import { ChevronDown, TrendingUp } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger } from '@/components/animate-ui/components/animate/tabs';
 import { useHomeViewStore, type RankSortMode } from '@/components/modules/home/store';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { EASING } from '@/lib/animations/fluid-transitions';
+import { cn } from '@/lib/utils';
 
 type ChannelData = NonNullable<ReturnType<typeof useChannelList>['data']>[number];
 
@@ -68,7 +71,13 @@ export function Rank({ hideNames = false }: { hideNames?: boolean }) {
                         </div>
                     ) : (
                         <>
-                            <div className="space-y-1.5 sm:space-y-3 md:max-h-[300px] md:overflow-y-auto">
+                            <motion.div
+                                key={rankSortMode}
+                                initial={{ opacity: 0, y: 6 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                transition={{ duration: 0.2, ease: EASING.easeOutExpo }}
+                                className="space-y-1.5 sm:space-y-3 md:max-h-[300px] md:overflow-y-auto"
+                            >
                                 {displayChannels.map((channel, index) => {
                                     const rank = index + 1;
                                     const medal = getMedalEmoji(rank);
@@ -137,25 +146,25 @@ export function Rank({ hideNames = false }: { hideNames?: boolean }) {
                                         </div>
                                     );
                                 })}
-                            </div>
+                            </motion.div>
                             {hasMoreOnMobile && (
                                 <button
                                     type="button"
                                     aria-expanded={expanded}
                                     onClick={() => setExpanded((prev) => !prev)}
-                                    className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-border/60 bg-muted/30 py-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+                                    className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-border/60 bg-muted/30 py-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-[color,background-color,transform] duration-150 active:scale-[0.98]"
                                 >
-                                    {expanded ? (
-                                        <>
-                                            <ChevronUp className="size-3.5" />
-                                            <span>{t('collapse')}</span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <ChevronDown className="size-3.5" />
-                                            <span>{t('showMore', { count: activeChannels.length - MOBILE_INITIAL_COUNT })}</span>
-                                        </>
-                                    )}
+                                    <ChevronDown
+                                        className={cn(
+                                            'size-3.5 transition-transform duration-200',
+                                            expanded && 'rotate-180',
+                                        )}
+                                    />
+                                    <span>
+                                        {expanded
+                                            ? t('collapse')
+                                            : t('showMore', { count: activeChannels.length - MOBILE_INITIAL_COUNT })}
+                                    </span>
                                 </button>
                             )}
                         </>

@@ -10,7 +10,7 @@ import Logo from '@/components/modules/logo';
 import { Toolbar } from '@/components/modules/toolbar';
 import { ChannelTabSwitcher } from '@/components/modules/channel/TabSwitcher';
 import { ProxyPoolDialogHost } from '@/components/modules/proxy-pool/ProxyPoolDialogHost';
-import { ENTRANCE_VARIANTS } from '@/lib/animations/fluid-transitions';
+import { EASING, ENTRANCE_VARIANTS, MOBILE_PAGE_TRANSITION } from '@/lib/animations/fluid-transitions';
 import { useQueryClient } from '@tanstack/react-query';
 import { CONTENT_MAP } from '@/route';
 import { apiClient } from '@/api/client';
@@ -219,38 +219,40 @@ export function AppContainer() {
     return (
         <motion.div
             key="main-app"
-            initial={isMobile ? false : { opacity: 0 }}
+            initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            transition={{ duration: isMobile ? 0 : 0.2 }}
+            transition={{ duration: 0.2, ease: EASING.easeOutCubic }}
             className="mx-auto flex h-dvh max-w-6xl flex-col overflow-hidden pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] md:grid md:grid-cols-[auto_1fr] md:gap-6 md:pl-6 md:pr-6"
         >
             <NavBar />
             <main className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
                 <header className="relative grid flex-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 pt-[calc(0.5rem+env(safe-area-inset-top))] pb-2 md:my-6 md:grid-cols-[auto_auto_minmax(0,1fr)_auto] md:items-center md:gap-y-0 md:pt-0 md:pb-0 md:px-2">
-                    <Logo size={34} className="col-start-1 row-start-1 shrink-0 md:size-12" />
+                    <div className="col-start-1 row-start-1 shrink-0 transition-transform duration-150 hover:scale-105 active:scale-95">
+                        <Logo size={34} className="md:size-12" />
+                    </div>
                     <div className="col-start-2 row-start-1 min-w-0 overflow-hidden">
-                        <AnimatePresence mode={isMobile ? 'sync' : 'wait'} initial={false} custom={direction}>
+                        <AnimatePresence mode={isMobile ? 'popLayout' : 'wait'} initial={false} custom={direction}>
                             <motion.div
                                 key={activeItem}
                                 custom={direction}
                                 variants={{
                                     initial: (dir: number) => ({
-                                        y: isMobile ? 0 : 20 * dir,
-                                        opacity: isMobile ? 1 : 0,
+                                        y: isMobile ? 10 * dir : 20 * dir,
+                                        opacity: 0,
                                     }),
                                     animate: {
                                         y: 0,
                                         opacity: 1,
                                     },
                                     exit: (dir: number) => ({
-                                        y: isMobile ? 0 : -20 * dir,
-                                        opacity: isMobile ? 1 : 0,
+                                        y: isMobile ? -10 * dir : -20 * dir,
+                                        opacity: 0,
                                     }),
                                 }}
-                                initial={isMobile ? false : 'initial'}
+                                initial="initial"
                                 animate="animate"
                                 exit="exit"
-                                transition={{ duration: isMobile ? 0 : 0.2 }}
+                                transition={{ duration: isMobile ? 0.18 : 0.2, ease: EASING.easeOutExpo }}
                                 className="flex min-w-0 items-baseline"
                             >
                                 <h1 className="truncate text-lg font-bold tracking-tight sm:text-2xl md:mt-1 md:text-3xl">
@@ -260,9 +262,14 @@ export function AppContainer() {
                         </AnimatePresence>
                     </div>
                     {activeItem === 'channel' && (
-                        <div className="col-span-3 row-start-2 min-w-0 md:col-span-1 md:col-start-3 md:row-start-1 md:self-center md:pl-4">
+                        <motion.div
+                            initial={{ opacity: 0, y: -4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ duration: 0.2, ease: EASING.easeOutExpo }}
+                            className="col-span-3 row-start-2 min-w-0 md:col-span-1 md:col-start-3 md:row-start-1 md:self-center md:pl-4"
+                        >
                             <ChannelTabSwitcher />
-                        </div>
+                        </motion.div>
                     )}
                     <div className="col-start-3 row-start-1 justify-self-end flex min-h-11 items-center gap-1 md:relative md:col-start-4 md:min-h-[36px] md:gap-3">
                         <Toolbar />
@@ -271,11 +278,11 @@ export function AppContainer() {
                 <AnimatePresence mode={isMobile ? 'sync' : 'wait'} initial={false}>
                     <motion.div
                         key={activeItem}
-                        variants={ENTRANCE_VARIANTS.content}
-                        initial={isMobile ? false : 'initial'}
-                        animate="animate"
-                        exit={isMobile ? { opacity: 1 } : { opacity: 0, scale: 0.98 }}
-                        transition={{ duration: isMobile ? 0 : 0.2 }}
+                        variants={isMobile ? undefined : ENTRANCE_VARIANTS.content}
+                        initial={isMobile ? { opacity: 0, x: 16 * direction } : 'initial'}
+                        animate={isMobile ? { opacity: 1, x: 0 } : 'animate'}
+                        exit={isMobile ? undefined : { opacity: 0, scale: 0.98 }}
+                        transition={isMobile ? MOBILE_PAGE_TRANSITION : { duration: 0.2, ease: EASING.easeOutExpo }}
                         className="h-full min-h-0 flex-1"
                     >
                         <ContentLoader activeRoute={activeItem} />

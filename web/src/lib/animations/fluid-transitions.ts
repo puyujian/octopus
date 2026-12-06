@@ -28,6 +28,25 @@ export const SPRING = {
         damping: 15,
         mass: 1,
     },
+    // 移动端与交互控件专用的干脆弹性（底栏滑块、分段切换、图标微弹）
+    snappy: {
+        type: "spring" as const,
+        stiffness: 420,
+        damping: 32,
+        mass: 0.75,
+    },
+    // 弹窗 / 抽屉 / 详情面板弹性入场
+    sheet: {
+        type: "spring" as const,
+        stiffness: 340,
+        damping: 30,
+        mass: 0.9,
+    },
+} as const;
+
+export const MOBILE_PAGE_TRANSITION = {
+    duration: 0.22,
+    ease: EASING.easeOutExpo,
 } as const;
 
 /**

@@ -17,7 +17,6 @@ import {
     Loader2,
     RotateCw,
     ChevronDown,
-    ChevronUp,
     Pin,
     KeyRound,
     CircleOff,
@@ -39,6 +38,7 @@ import {
     type LogSiteActionTargets as ApiLogSiteActionTargets,
 } from '@/api/endpoints/log';
 import { getModelIcon } from '@/lib/model-icons';
+import { SPRING } from '@/lib/animations/fluid-transitions';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { CopyIconButton } from '@/components/common/CopyButton';
@@ -609,7 +609,8 @@ export const ActiveLogCard = memo(function ActiveLogCard({ log }: { log: RelayLo
         : null;
 
     return (
-        <article className="flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-2xl border border-border bg-card px-3.5 py-3 sm:rounded-3xl sm:px-4">
+        <article className="relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-2xl border border-sky-500/30 bg-card px-3.5 py-3 shadow-xs sm:rounded-3xl sm:px-4">
+            <div className="octo-live-shimmer pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-sky-500/15" aria-hidden="true" />
             <div className="min-w-0 flex-1 space-y-1.5">
                 <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
                     <Loader2 className="size-4 shrink-0 animate-spin text-sky-500" />
@@ -688,8 +689,8 @@ export const LogCard = memo(function LogCard({
             aria-haspopup="dialog"
             onClick={(event) => onSelect(log, event.currentTarget)}
             className={cn(
-                'group block w-full overflow-hidden rounded-2xl border bg-card p-3 text-left transition-colors sm:rounded-3xl sm:p-4',
-                'hover:border-primary/35 active:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+                'group block w-full overflow-hidden rounded-2xl border bg-card p-3 text-left transition-[transform,border-color,background-color,box-shadow] duration-150 ease-out sm:rounded-3xl sm:p-4',
+                'hover:border-primary/35 active:scale-[0.985] active:bg-muted/40 md:hover:-translate-y-0.5 md:hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
                 hasError ? 'border-destructive/40 bg-destructive/[0.025]' : 'border-border',
             )}
         >
@@ -885,6 +886,7 @@ function LogDetailDialogBody({
     const hasAttempts = (log.attempts?.length ?? 0) > 0;
     const hasMultipleAttempts = (log.attempts?.length ?? 0) > 1;
     const diagnosticPanelId = useId();
+    const mobilePaneIndicatorId = useId();
     const [isDiagnosticExpanded, setIsDiagnosticExpanded] = useState(false);
     const [mobilePane, setMobilePane] = useState<'request' | 'response'>('request');
     const [detailLog, setDetailLog] = useState<RelayLog | null>(null);
@@ -1037,11 +1039,12 @@ function LogDetailDialogBody({
                                             {log.total_attempts || log.attempts!.length} {t('attempts')}
                                         </Badge>
                                     ) : null}
-                                    {isDiagnosticExpanded ? (
-                                        <ChevronUp className="size-4 text-muted-foreground" />
-                                    ) : (
-                                        <ChevronDown className="size-4 text-muted-foreground" />
-                                    )}
+                                    <ChevronDown
+                                        className={cn(
+                                            'size-4 text-muted-foreground transition-transform duration-200',
+                                            isDiagnosticExpanded && 'rotate-180',
+                                        )}
+                                    />
                                 </div>
                             </button>
 
@@ -1166,15 +1169,22 @@ function LogDetailDialogBody({
                             type="button"
                             onClick={() => setMobilePane('request')}
                             className={cn(
-                                'flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
+                                'relative flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors active:scale-[0.98]',
                                 mobilePane === 'request'
-                                    ? 'bg-card text-card-foreground shadow-xs'
+                                    ? 'text-card-foreground'
                                     : 'text-muted-foreground hover:text-foreground',
                             )}
                         >
-                            <Send className="size-3.5 text-green-500 shrink-0" />
-                            <span className="truncate">{t('requestContent')}</span>
-                            <span className="text-[10px] tabular-nums opacity-75">
+                            {mobilePane === 'request' && (
+                                <motion.span
+                                    layoutId={`log-pane-${mobilePaneIndicatorId}`}
+                                    className="absolute inset-0 rounded-lg bg-card shadow-xs"
+                                    transition={SPRING.snappy}
+                                />
+                            )}
+                            <Send className="relative z-10 size-3.5 text-green-500 shrink-0" />
+                            <span className="relative z-10 truncate">{t('requestContent')}</span>
+                            <span className="relative z-10 text-[10px] tabular-nums opacity-75">
                                 ({getHeadlineInputTokens(displayLog).toLocaleString()})
                             </span>
                         </button>
@@ -1182,15 +1192,22 @@ function LogDetailDialogBody({
                             type="button"
                             onClick={() => setMobilePane('response')}
                             className={cn(
-                                'flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
+                                'relative flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors active:scale-[0.98]',
                                 mobilePane === 'response'
-                                    ? 'bg-card text-card-foreground shadow-xs'
+                                    ? 'text-card-foreground'
                                     : 'text-muted-foreground hover:text-foreground',
                             )}
                         >
-                            <MessageSquare className="size-3.5 text-purple-500 shrink-0" />
-                            <span className="truncate">{t('responseContent')}</span>
-                            <span className="text-[10px] tabular-nums opacity-75">
+                            {mobilePane === 'response' && (
+                                <motion.span
+                                    layoutId={`log-pane-${mobilePaneIndicatorId}`}
+                                    className="absolute inset-0 rounded-lg bg-card shadow-xs"
+                                    transition={SPRING.snappy}
+                                />
+                            )}
+                            <MessageSquare className="relative z-10 size-3.5 text-purple-500 shrink-0" />
+                            <span className="relative z-10 truncate">{t('responseContent')}</span>
+                            <span className="relative z-10 text-[10px] tabular-nums opacity-75">
                                 ({displayLog.output_tokens.toLocaleString()})
                             </span>
                         </button>

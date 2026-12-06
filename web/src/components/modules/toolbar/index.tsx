@@ -27,6 +27,7 @@ import {
 } from '@/components/ui/morphing-dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { buttonVariants } from '@/components/ui/button';
+import { EASING } from '@/lib/animations/fluid-transitions';
 import { cn } from '@/lib/utils';
 import { useNavStore, type NavItem } from '@/components/modules/navbar';
 import { useSiteUIStore } from '@/components/modules/site/ui-store';
@@ -266,10 +267,10 @@ export function Toolbar() {
             <AnimatePresence mode={isMobile ? 'sync' : 'wait'} initial={false}>
                 <motion.div
                     key="toolbar"
-                    initial={isMobile ? false : { opacity: 0, scale: 0.9 }}
+                    initial={{ opacity: 0, scale: 0.94 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    exit={isMobile ? { opacity: 1 } : { opacity: 0, scale: 0.9 }}
-                    transition={{ duration: isMobile ? 0 : 0.2 }}
+                    exit={isMobile ? undefined : { opacity: 0, scale: 0.94 }}
+                    transition={{ duration: 0.18, ease: EASING.easeOutExpo }}
                     className="flex items-center gap-1 md:gap-2"
                 >
                     {/* 搜索框 - 移动端展开时覆盖整条顶栏第一行，桌面端右对齐展开 */}
@@ -285,53 +286,64 @@ export function Toolbar() {
                                     variant: 'ghost',
                                     size: 'icon',
                                     className:
-                                        'relative h-9 w-9 rounded-xl transition-none hover:bg-transparent text-muted-foreground hover:text-foreground',
+                                        'relative h-9 w-9 rounded-xl transition-[color,transform] duration-150 hover:bg-transparent text-muted-foreground hover:text-foreground active:scale-95',
                                 })}
                             >
                                 <motion.span layout={isMobile ? false : 'position'}>
-                                    <Search className="size-4 transition-colors duration-300" />
+                                    <Search className="size-4 transition-colors duration-200" />
                                 </motion.span>
                                 {searchTerm.trim().length > 0 && (
                                     <span className="pointer-events-none absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary" />
                                 )}
                             </motion.button>
-                        ) : (
-                            <motion.div
-                                layoutId={isMobile ? undefined : 'search-box'}
-                                className="absolute inset-x-0 top-[calc(0.5rem+env(safe-area-inset-top))] z-30 flex h-11 items-center gap-2 rounded-xl border border-border bg-background/95 px-3 shadow-md backdrop-blur-md md:inset-x-auto md:right-0 md:top-0 md:h-9 md:shadow-sm"
-                                transition={isMobile ? { duration: 0 } : { type: 'spring', stiffness: 400, damping: 30 }}
-                            >
-                                <motion.span layout={isMobile ? false : 'position'}>
-                                    <Search className="size-4 text-muted-foreground shrink-0" />
-                                </motion.span>
-                                <input
-                                    type="text"
-                                    aria-label={t('search')}
-                                    placeholder={t('searchPlaceholder')}
-                                    value={searchTerm}
-                                    onChange={(e) => setSearchTerm(toolbarItem, e.target.value)}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Escape') {
+                        ) : null}
+                        <AnimatePresence>
+                            {searchExpanded ? (
+                                <motion.div
+                                    key="search-expanded"
+                                    layoutId={isMobile ? undefined : 'search-box'}
+                                    initial={isMobile ? { opacity: 0, scaleX: 0.88, y: -4 } : undefined}
+                                    animate={isMobile ? { opacity: 1, scaleX: 1, y: 0 } : undefined}
+                                    exit={isMobile ? { opacity: 0, scaleX: 0.92, y: -3 } : undefined}
+                                    className="absolute inset-x-0 top-[calc(0.5rem+env(safe-area-inset-top))] z-30 flex h-11 origin-right items-center gap-2 rounded-xl border border-border bg-background/95 px-3 shadow-md backdrop-blur-md md:inset-x-auto md:right-0 md:top-0 md:h-9 md:shadow-sm"
+                                    transition={
+                                        isMobile
+                                            ? { duration: 0.2, ease: EASING.easeOutExpo }
+                                            : { type: 'spring', stiffness: 400, damping: 30 }
+                                    }
+                                >
+                                    <motion.span layout={isMobile ? false : 'position'}>
+                                        <Search className="size-4 text-muted-foreground shrink-0" />
+                                    </motion.span>
+                                    <input
+                                        type="text"
+                                        aria-label={t('search')}
+                                        placeholder={t('searchPlaceholder')}
+                                        value={searchTerm}
+                                        onChange={(e) => setSearchTerm(toolbarItem, e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Escape') {
+                                                setSearchTerm(toolbarItem, '');
+                                                setExpandedSearchItem(null);
+                                            }
+                                        }}
+                                        autoFocus
+                                        className="min-w-0 flex-1 bg-transparent text-base md:w-48 md:flex-none md:text-sm outline-none placeholder:text-muted-foreground"
+                                    />
+                                    <button
+                                        type="button"
+                                        aria-label={t('clearSearch')}
+                                        onClick={() => {
                                             setSearchTerm(toolbarItem, '');
                                             setExpandedSearchItem(null);
-                                        }
-                                    }}
-                                    autoFocus
-                                    className="min-w-0 flex-1 bg-transparent text-base md:w-48 md:flex-none md:text-sm outline-none placeholder:text-muted-foreground"
-                                />
-                                <button
-                                    type="button"
-                                    aria-label={t('clearSearch')}
-                                    onClick={() => {
-                                        setSearchTerm(toolbarItem, '');
-                                        setExpandedSearchItem(null);
-                                    }}
-                                    className="p-1 md:p-0.5 rounded shrink-0 text-muted-foreground hover:text-foreground transition-colors"
-                                >
-                                    <X className="size-4 md:size-3.5" />
-                                </button>
-                            </motion.div>
-                        )}
+                                        }}
+                                        className="p-1 md:p-0.5 rounded shrink-0 text-muted-foreground hover:text-foreground transition-[color,transform] duration-150 active:scale-90"
+                                    >
+                                        <X className="size-4 md:size-3.5" />
+                                    </button>
+                                </motion.div>
+                            ) : null}
+                        </AnimatePresence>
                     </div>
 
                     {/* 日志页面的筛选按钮（按需懒加载） */}

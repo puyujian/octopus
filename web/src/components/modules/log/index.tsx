@@ -326,11 +326,16 @@ export function Log() {
                     <div className="inline-flex items-center gap-1.5">
                         {isConnected ? (
                             <>
+                                <span className="relative flex size-2 shrink-0 items-center justify-center" aria-hidden="true">
+                                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                                    <span className="relative inline-flex size-1.5 rounded-full bg-emerald-500" />
+                                </span>
                                 <Wifi className="size-3.5 text-emerald-500" />
                                 <span>{t('list.streamConnected')}</span>
                             </>
                         ) : (
                             <>
+                                <span className="inline-flex size-1.5 shrink-0 animate-pulse rounded-full bg-amber-500" aria-hidden="true" />
                                 <WifiOff className="size-3.5 text-amber-500" />
                                 <span>{sseError ? t('list.streamReconnecting') : t('list.streamConnecting')}</span>
                             </>

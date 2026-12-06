@@ -51,10 +51,12 @@ function DialogContent({
   children,
   showCloseButton = true,
   closeButtonClassName,
+  mobileSheet = false,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
   closeButtonClassName?: string
+  mobileSheet?: false | "sm" | "md"
 }) {
   return (
     <DialogPortal data-slot="dialog-portal">
@@ -66,7 +68,12 @@ function DialogContent({
           // A non-`none` transform on this element makes it the containing block for
           // `position: fixed` descendants — which re-anchors @hello-pangea/dnd's drag
           // clone and produces visible drag-misalignment inside dialogs.
-          "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed inset-0 m-auto z-50 grid h-fit max-h-[calc(100vh-2rem)] w-full max-w-[calc(100%-2rem)] gap-4 rounded-lg border p-6 shadow-lg duration-200 sm:max-w-lg",
+          "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 m-auto z-50 grid h-fit max-h-[calc(100vh-2rem)] w-full max-w-[calc(100%-2rem)] gap-4 rounded-lg border p-6 shadow-lg duration-200 ease-out sm:max-w-lg",
+          mobileSheet === "md"
+            ? "max-md:data-[state=open]:slide-in-from-bottom-8 max-md:data-[state=closed]:slide-out-to-bottom-8 md:data-[state=closed]:zoom-out-95 md:data-[state=open]:zoom-in-95"
+            : mobileSheet === "sm"
+              ? "max-sm:data-[state=open]:slide-in-from-bottom-8 max-sm:data-[state=closed]:slide-out-to-bottom-8 sm:data-[state=closed]:zoom-out-95 sm:data-[state=open]:zoom-in-95"
+              : "data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
           className
         )}
         {...props}

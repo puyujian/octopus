@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { XIcon } from 'lucide-react';
 import useClickOutside from '@/hooks/useClickOutside';
 import { useIsCoarseOrSmallScreen } from '@/hooks/use-mobile';
+import { SPRING } from '@/lib/animations/fluid-transitions';
 
 const PORTAL_IGNORED_SLOTS = [
   'select-content',
@@ -428,10 +429,14 @@ function MorphingDialogContent({
       <motion.div
         ref={containerRef}
         id={`motion-ui-morphing-dialog-content-${uniqueId}`}
-        initial={{ opacity: 0, scale: 0.96, y: 12 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.97, y: 8 }}
-        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+        initial={{ opacity: 0, scale: 0.96, y: 18 }}
+        animate={{ opacity: 1, scale: 1, y: 0, transition: SPRING.sheet }}
+        exit={{
+          opacity: 0,
+          scale: 0.97,
+          y: 10,
+          transition: { duration: 0.16, ease: [0.4, 0, 1, 1] },
+        }}
         className={cn('overflow-hidden', className)}
         style={style}
         role='dialog'

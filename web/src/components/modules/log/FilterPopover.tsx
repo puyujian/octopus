@@ -625,6 +625,7 @@ export function LogFilterPopover() {
                 {triggerButton}
                 <Dialog open={open} onOpenChange={setOpen}>
                     <DialogContent
+                        mobileSheet="md"
                         className="flex h-[100dvh] max-h-none w-screen max-w-none sm:max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0"
                         closeButtonClassName="top-[calc(0.875rem+env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))]"
                     >

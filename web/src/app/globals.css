@@ -222,4 +222,62 @@ html.dark,
     bottom: 4%;
     left: 2%;
   }
+
+  /* 桌面端静谧氛围光晕漂移（纯 GPU translate3d，移动端保持静止省电） */
+  @media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
+    body::before {
+      animation: octo-ambient-float-a 24s ease-in-out infinite alternate;
+    }
+    body::after {
+      animation: octo-ambient-float-b 28s ease-in-out infinite alternate;
+    }
+  }
+}
+
+@keyframes octo-ambient-float-a {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(-24px, 18px, 0) scale(1.06);
+  }
+}
+
+@keyframes octo-ambient-float-b {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(20px, -16px, 0) scale(1.05);
+  }
+}
+
+@keyframes octo-shimmer {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(200%, 0, 0);
+  }
+}
+
+.octo-live-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.octo-live-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 50%;
+  background: linear-gradient(90deg, transparent, oklch(0.68 0.14 230 / 0.55), transparent);
+  animation: octo-shimmer 1.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .octo-live-shimmer::after {
+    animation: none !important;
+  }
 }

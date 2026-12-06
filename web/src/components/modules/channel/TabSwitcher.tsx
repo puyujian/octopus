@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl';
 import { motion } from 'motion/react';
 import { useChannelList } from '@/api/endpoints/channel';
 import { useSiteChannelList } from '@/api/endpoints/site-channel';
-import { useIsMobile } from '@/hooks/use-mobile';
+import { SPRING } from '@/lib/animations/fluid-transitions';
 import { cn } from '@/lib/utils';
 import { useChannelTabStore, type ChannelTab } from './tab-store';
 
@@ -18,7 +18,6 @@ type Props = { className?: string };
 
 export function ChannelTabSwitcher({ className }: Props) {
     const t = useTranslations('channel.tabs');
-    const isMobile = useIsMobile();
     const activeTab = useChannelTabStore((s) => s.activeTab);
     const setActiveTab = useChannelTabStore((s) => s.setActiveTab);
 
@@ -61,29 +60,29 @@ export function ChannelTabSwitcher({ className }: Props) {
                         aria-selected={active}
                         onClick={() => setActiveTab(value)}
                         className={cn(
-                            'relative flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors',
-                            'md:inline-flex md:items-center md:rounded-none md:py-1.5 md:text-sm',
+                            'relative flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors active:scale-[0.97]',
+                            'md:inline-flex md:items-center md:rounded-none md:py-1.5 md:text-sm md:active:scale-100',
                             active
-                                ? 'bg-background text-foreground shadow-xs md:bg-transparent md:shadow-none'
+                                ? 'text-foreground'
                                 : 'text-muted-foreground hover:text-foreground',
                         )}
                     >
-                        <span className="truncate">{t(key)}</span>
+                        {active && (
+                            <motion.span
+                                layoutId="channel-tab-indicator"
+                                className="absolute inset-0 rounded-lg bg-background shadow-xs md:inset-x-0 md:top-auto md:-bottom-px md:h-0.5 md:rounded-full md:bg-primary md:shadow-none"
+                                transition={SPRING.snappy}
+                            />
+                        )}
+                        <span className="relative z-10 truncate">{t(key)}</span>
                         <span
                             className={cn(
-                                'text-[11px] md:text-xs tabular-nums transition-colors',
+                                'relative z-10 text-[11px] md:text-xs tabular-nums transition-colors',
                                 active ? 'text-primary font-semibold' : 'text-muted-foreground',
                             )}
                         >
                             {counts[value]}
                         </span>
-                        {!isMobile && active && (
-                            <motion.span
-                                layoutId="channel-tab-underline"
-                                className="hidden md:block absolute -bottom-px left-0 right-0 h-0.5 rounded-full bg-primary"
-                                transition={{ type: 'spring', stiffness: 320, damping: 30, mass: 0.8 }}
-                            />
-                        )}
                     </button>
                 );
             })}

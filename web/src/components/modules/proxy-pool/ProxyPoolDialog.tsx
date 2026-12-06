@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { motion } from 'motion/react';
 import { ChevronDown, ExternalLink, FlaskConical, Network, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import {
@@ -19,6 +20,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/common/Toast';
+import { SPRING } from '@/lib/animations/fluid-transitions';
 import { cn } from '@/lib/utils';
 import { useJumpStore } from '@/stores/jump';
 import { useProxyPoolDialogStore } from './dialog-store';
@@ -168,6 +170,7 @@ function buildReferenceTree(references: ProxyConfigurationReference[]) {
 }
 
 export function ProxyPoolDialog() {
+    const mobileTabIndicatorId = useId();
     const t = useTranslations('proxyPool.dialog');
     const isOpen = useProxyPoolDialogStore((state) => state.isOpen);
     const focusedProxyId = useProxyPoolDialogStore((state) => state.focusedProxyId);
@@ -346,6 +349,7 @@ export function ProxyPoolDialog() {
             if (!nextOpen) setMobileTab('list');
         }}>
             <DialogContent
+                mobileSheet="md"
                 className="flex h-[100dvh] max-h-none w-screen max-w-none sm:max-w-none flex-col overflow-hidden rounded-none border-0 p-0 md:h-auto md:max-h-[90vh] md:w-full md:max-w-5xl md:rounded-3xl md:border"
                 closeButtonClassName="top-[calc(0.875rem+env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] md:top-4 md:right-4"
             >
@@ -363,21 +367,35 @@ export function ProxyPoolDialog() {
                                 type="button"
                                 onClick={() => setMobileTab('list')}
                                 className={cn(
-                                    'rounded-lg py-1.5 transition-colors',
-                                    mobileTab === 'list' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground',
+                                    'relative rounded-lg py-1.5 transition-colors active:scale-[0.98]',
+                                    mobileTab === 'list' ? 'text-foreground' : 'text-muted-foreground',
                                 )}
                             >
-                                {t('title')} ({proxies.length})
+                                {mobileTab === 'list' && (
+                                    <motion.span
+                                        layoutId={`proxy-pool-tab-${mobileTabIndicatorId}`}
+                                        className="absolute inset-0 rounded-lg bg-background shadow-xs"
+                                        transition={SPRING.snappy}
+                                    />
+                                )}
+                                <span className="relative z-10">{t('title')} ({proxies.length})</span>
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setMobileTab('form')}
                                 className={cn(
-                                    'rounded-lg py-1.5 transition-colors',
-                                    mobileTab === 'form' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground',
+                                    'relative rounded-lg py-1.5 transition-colors active:scale-[0.98]',
+                                    mobileTab === 'form' ? 'text-foreground' : 'text-muted-foreground',
                                 )}
                             >
-                                {editing ? t('formTitleEdit') : t('formTitleCreate')}
+                                {mobileTab === 'form' && (
+                                    <motion.span
+                                        layoutId={`proxy-pool-tab-${mobileTabIndicatorId}`}
+                                        className="absolute inset-0 rounded-lg bg-background shadow-xs"
+                                        transition={SPRING.snappy}
+                                    />
+                                )}
+                                <span className="relative z-10">{editing ? t('formTitleEdit') : t('formTitleCreate')}</span>
                             </button>
                         </div>
                     </div>

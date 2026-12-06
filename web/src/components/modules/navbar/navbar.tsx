@@ -55,16 +55,15 @@ export function NavBar() {
                                             ? "text-sidebar-primary-foreground"
                                             : "text-sidebar-foreground/65 hover:bg-sidebar-accent/60 md:text-sidebar-foreground/60 md:hover:bg-sidebar-accent"
                                     )}
-                                    initial={isMobile ? false : { opacity: 0, scale: 0.8 }}
+                                    initial={{ opacity: 0, scale: 0.9 }}
                                     animate={{
                                         opacity: 1,
                                         scale: 1,
-                                        transition: isMobile
-                                            ? { duration: 0 }
-                                            : {
-                                                delay: index * 0.04,
-                                                duration: 0.25,
-                                            },
+                                        transition: {
+                                            delay: index * 0.025,
+                                            duration: 0.2,
+                                            ease: EASING.easeOutExpo,
+                                        },
                                     }}
                                     whileHover={isMobile ? undefined : { scale: 1.1, zIndex: 30 }}
                                     whileTap={{ scale: 0.92 }}

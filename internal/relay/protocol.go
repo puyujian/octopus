@@ -26,6 +26,10 @@ func contentFilterError(reason model.FinishReason) error {
 	return fmt.Errorf("%w: %w: finish_reason=%s", errUpstreamStreamError, errUpstreamContentFilter, reason)
 }
 
+func isExactUpstreamRefusalText(text string) bool {
+	return strings.EqualFold(strings.TrimSpace(text), "Sorry, I can't respond to this question.")
+}
+
 func inspectInternalContentFilter(resp *model.InternalLLMResponse) error {
 	if resp == nil {
 		return nil
@@ -33,6 +37,11 @@ func inspectInternalContentFilter(resp *model.InternalLLMResponse) error {
 	for _, choice := range resp.Choices {
 		if choice.FinishReason != nil && model.FinishReasonFromOpenAI(*choice.FinishReason) == model.FinishReasonContentFilter {
 			return contentFilterError(model.FinishReasonContentFilter)
+		}
+		if choice.Message != nil && len(choice.Message.ToolCalls) == 0 && choice.Message.Content.Content != nil {
+			if isExactUpstreamRefusalText(*choice.Message.Content.Content) {
+				return contentFilterError(model.FinishReasonContentFilter)
+			}
 		}
 	}
 	return nil

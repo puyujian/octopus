@@ -146,3 +146,48 @@ func TestResponseInboundResetForRetry(t *testing.T) {
 		t.Fatalf("ResetForRetry lost truncation option: %v", in.truncation)
 	}
 }
+
+func TestResponseInboundExactRefusalTextTriggersFailedEvent(t *testing.T) {
+	t.Run("exact_refusal_even_with_stop_finish_reason", func(t *testing.T) {
+		in := &ResponseInbound{}
+		events := []model.StreamEvent{
+			{Kind: model.StreamEventKindMessageStart, ID: "chatcmpl-refusal", Model: "deepseek-v4.1-flash"},
+			{Kind: model.StreamEventKindThinkingDelta, Delta: &model.StreamDelta{Thinking: "analyzing proxy config..."}},
+			{Kind: model.StreamEventKindTextDelta, Delta: &model.StreamDelta{Text: "\nSorry, I can't respond to this question.\n"}},
+			{Kind: model.StreamEventKindMessageStop, StopReason: model.FinishReasonStop},
+			{Kind: model.StreamEventKindDone},
+		}
+		out, err := in.TransformStreamEvents(context.Background(), events)
+		if err != nil {
+			t.Fatalf("TransformStreamEvents error: %v", err)
+		}
+		wire := string(out)
+		if !strings.Contains(wire, `"type":"response.failed"`) {
+			t.Fatalf("expected response.failed for exact refusal text, got: %s", wire)
+		}
+		if !strings.Contains(wire, `"code":"content_filter"`) || !strings.Contains(wire, "please retry your request") {
+			t.Fatalf("expected retryable content_filter error details, got: %s", wire)
+		}
+	})
+
+	t.Run("discussion_mentioning_refusal_is_not_blocked", func(t *testing.T) {
+		in := &ResponseInbound{}
+		events := []model.StreamEvent{
+			{Kind: model.StreamEventKindMessageStart, ID: "chatcmpl-normal", Model: "deepseek-v4.1-flash"},
+			{Kind: model.StreamEventKindTextDelta, Delta: &model.StreamDelta{Text: "When upstream returns Sorry, I can't respond to this question., switch channels."}},
+			{Kind: model.StreamEventKindMessageStop, StopReason: model.FinishReasonStop},
+			{Kind: model.StreamEventKindDone},
+		}
+		out, err := in.TransformStreamEvents(context.Background(), events)
+		if err != nil {
+			t.Fatalf("TransformStreamEvents error: %v", err)
+		}
+		wire := string(out)
+		if !strings.Contains(wire, `"type":"response.completed"`) {
+			t.Fatalf("expected normal response.completed, got: %s", wire)
+		}
+		if strings.Contains(wire, `"type":"response.failed"`) {
+			t.Fatalf("unexpected response.failed on normal reply: %s", wire)
+		}
+	})
+}

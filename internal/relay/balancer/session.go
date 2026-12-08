@@ -15,7 +15,7 @@ type SessionEntry struct {
 
 // DefaultContentFilterDemoteTTL is the short-term demotion window applied to a
 // channel for a given (apiKeyID, requestModel) after upstream content_filter.
-const DefaultContentFilterDemoteTTL = 5 * time.Minute
+const DefaultContentFilterDemoteTTL = 15 * time.Minute
 
 type demotionEntry struct {
 	ChannelID int

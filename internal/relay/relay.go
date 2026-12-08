@@ -434,7 +434,9 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	if errors.As(lastErr, &imageErr) {
 		message = imageErr.publicMessage()
 	} else if isContentFilterError(lastErr) {
-		message = "upstream content filtered"
+		message = "upstream content filtered; please retry your request"
+		hb.FlushOrError(c, http.StatusBadGateway, message)
+		return
 	}
 	// 透传 429/503 状态码和 Retry-After 头，让客户端 SDK 的重试机制接管
 	if isPassthroughStatus(lastResult.StatusCode) {
@@ -1361,7 +1363,7 @@ func (ra *relayAttempt) handleStreamResponseWithSourceV2(ctx context.Context, re
 		}
 		// If upstream trips content_filter before any payload has been committed
 		// to the client, abort immediately so Handler can fail over cleanly.
-		if completion.contentFiltered && (processor == nil || !processor.PayloadWritten()) {
+		if completion.isContentFiltered() && (processor == nil || !processor.PayloadWritten()) {
 			return nil, contentFilterError(model.FinishReasonContentFilter)
 		}
 		if ra.relayKit != nil && ra.relayKit.stream != nil {

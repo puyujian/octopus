@@ -13,12 +13,39 @@ import (
 // upstreamStreamCompletion watches provider events before conversion. Inbound
 // adapters may emit their own finish events, which cannot prove upstream
 // completion. Only small protocol metadata is retained, never response text.
+const maxStreamRefusalSnippetBytes = 96
+
 type upstreamStreamCompletion struct {
 	format          model.APIFormat
 	terminal        bool
 	done            bool
 	contentFiltered bool
+	hasToolCalls    bool
+	textOverflow    bool
+	textSnippet     strings.Builder
 	choices         map[int]bool
+}
+
+func (s *upstreamStreamCompletion) recordTextSnippet(chunk string) {
+	if s.textOverflow || chunk == "" {
+		return
+	}
+	if s.textSnippet.Len()+len(chunk) > maxStreamRefusalSnippetBytes {
+		s.textOverflow = true
+		s.textSnippet.Reset()
+		return
+	}
+	s.textSnippet.WriteString(chunk)
+}
+
+func (s *upstreamStreamCompletion) isContentFiltered() bool {
+	if s.contentFiltered {
+		return true
+	}
+	if !s.hasToolCalls && !s.textOverflow && isExactUpstreamRefusalText(s.textSnippet.String()) {
+		return true
+	}
+	return false
 }
 
 func (s *upstreamStreamCompletion) observe(data []byte) error {
@@ -42,6 +69,10 @@ func (s *upstreamStreamCompletion) observe(data []byte) error {
 		Choices []struct {
 			Index        int     `json:"index"`
 			FinishReason *string `json:"finish_reason"`
+			Delta        *struct {
+				Content   string            `json:"content"`
+				ToolCalls []json.RawMessage `json:"tool_calls"`
+			} `json:"delta"`
 		} `json:"choices"`
 		Candidates []struct {
 			Index        int    `json:"index"`
@@ -75,6 +106,14 @@ func (s *upstreamStreamCompletion) observe(data []byte) error {
 	case len(event.Choices) > 0:
 		s.format = model.APIFormatOpenAIChatCompletion
 		for _, choice := range event.Choices {
+			if choice.Delta != nil {
+				if len(choice.Delta.ToolCalls) > 0 {
+					s.hasToolCalls = true
+				}
+				if choice.Delta.Content != "" {
+					s.recordTextSnippet(choice.Delta.Content)
+				}
+			}
 			finished := choice.FinishReason != nil && *choice.FinishReason != ""
 			s.observeChoice(choice.Index, finished)
 			if finished && model.FinishReasonFromOpenAI(*choice.FinishReason) == model.FinishReasonContentFilter {
@@ -125,11 +164,12 @@ func (ra *relayAttempt) finishConvertedStream(ctx context.Context, completion *u
 	if !completion.complete() {
 		return stream.ErrIncompleteUpstreamStream
 	}
+	contentFiltered := completion.isContentFiltered()
 	if ra.relayKit != nil && ra.relayKit.stream != nil {
-		if err := ra.finishRelayKitStream(ctx, completion.contentFiltered); err != nil {
+		if err := ra.finishRelayKitStream(ctx, contentFiltered); err != nil {
 			return err
 		}
-		if completion.contentFiltered {
+		if contentFiltered {
 			return contentFilterError(model.FinishReasonContentFilter)
 		}
 		return nil
@@ -147,7 +187,7 @@ func (ra *relayAttempt) finishConvertedStream(ctx context.Context, completion *u
 			writer.Flush()
 		}
 	}
-	if completion.contentFiltered {
+	if contentFiltered {
 		return contentFilterError(model.FinishReasonContentFilter)
 	}
 	return nil

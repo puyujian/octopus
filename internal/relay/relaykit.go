@@ -448,7 +448,7 @@ func (ra *relayAttempt) finishRelayKitStream(ctx context.Context, contentFiltere
 	if contentFiltered && conversion.client == relayTypes.RelayFormatOpenAIResponses {
 		data = conversion.failStream(
 			model.FinishReasonContentFilter.String(),
-			"upstream response blocked by content filter (finish_reason=content_filter)",
+			"upstream response blocked by content filter (finish_reason=content_filter); please retry your request",
 		)
 	}
 	if len(data) == 0 {

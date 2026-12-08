@@ -201,3 +201,45 @@ func TestResetInboundAdapterAllowsCleanFailover(t *testing.T) {
 		t.Fatalf("attempt 2 leaked failure from attempt 1: %s", wire)
 	}
 }
+
+func TestSilentUpstreamRefusalSentenceTriggersContentFilter(t *testing.T) {
+	t.Run("stop_with_exact_refusal_sentence_marks_failed_and_emits_retry_hint", func(t *testing.T) {
+		ra, recorder := newEmptyStreamTestAttempt(t, inbound.InboundTypeOpenAIResponse, transformerModel.APIFormatOpenAIResponse, outbound.OutboundTypeOpenAIChat)
+		body := strings.Join([]string{
+			`data: {"id":"c-refuse","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"checking proxy..."},"finish_reason":null}]}`,
+			"",
+			`data: {"id":"c-refuse","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"\nSorry, I can't respond to this question.\n"},"finish_reason":null}]}`,
+			"",
+			`data: {"id":"c-refuse","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+			"",
+			`data: [DONE]`,
+			"",
+		}, "\n")
+		err := ra.handleStreamResponseV2(context.Background(), sseTestResponse(body))
+		if !isContentFilterError(err) {
+			t.Fatalf("expected content_filter error for exact refusal sentence, got %v", err)
+		}
+		wire := recorder.Body.String()
+		if !strings.Contains(wire, `"type":"response.failed"`) || !strings.Contains(wire, "please retry your request") {
+			t.Fatalf("expected response.failed with retry hint, got: %s", wire)
+		}
+	})
+
+	t.Run("stop_with_normal_sentence_containing_phrase_succeeds", func(t *testing.T) {
+		ra, recorder := newEmptyStreamTestAttempt(t, inbound.InboundTypeOpenAIResponse, transformerModel.APIFormatOpenAIResponse, outbound.OutboundTypeOpenAIChat)
+		body := strings.Join([]string{
+			`data: {"id":"c-ok-phrase","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"The message Sorry, I can't respond to this question. comes from upstream."},"finish_reason":null}]}`,
+			"",
+			`data: {"id":"c-ok-phrase","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+			"",
+			`data: [DONE]`,
+			"",
+		}, "\n")
+		if err := ra.handleStreamResponseV2(context.Background(), sseTestResponse(body)); err != nil {
+			t.Fatalf("expected nil error for normal text mentioning refusal phrase, got %v", err)
+		}
+		if !strings.Contains(recorder.Body.String(), `"type":"response.completed"`) {
+			t.Fatalf("expected response.completed, got: %s", recorder.Body.String())
+		}
+	})
+}

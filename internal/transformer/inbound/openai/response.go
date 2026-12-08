@@ -300,6 +300,7 @@ func (i *ResponseInbound) completeStreamResponse(rawOutput json.RawMessage) []by
 	}
 	i.responseCompleted = true
 	eventType, status := responsesTerminalEvent(i.finalFinishReason)
+	finishReason := i.finalFinishReason
 	output := i.finalOutputItems()
 	if len(rawOutput) > 0 {
 		var items []ResponsesItem
@@ -307,13 +308,18 @@ func (i *ResponseInbound) completeStreamResponse(rawOutput json.RawMessage) []by
 			output = items
 		}
 	}
+	if status == "completed" && isExactUpstreamRefusalItems(output) {
+		eventType = "response.failed"
+		status = "failed"
+		finishReason = model.FinishReasonContentFilter.String()
+	}
 	resp := &ResponsesResponse{
 		Object: "response", ID: i.responseID, Model: i.model, CreatedAt: i.createdAt,
 		Status: &status, Truncation: i.truncation, Output: output,
 		Usage: ConvertUsageToResponses(i.usage),
 	}
 	if status == "failed" {
-		resp.Error = responsesErrorForFinishReason(i.finalFinishReason)
+		resp.Error = responsesErrorForFinishReason(finishReason)
 	}
 	return i.enqueueEvent(&ResponsesStreamEvent{Type: eventType, Response: resp})
 }
@@ -2371,9 +2377,14 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 		// Set status based on finish reason
 		if choice.FinishReason != nil {
 			_, status := responsesTerminalEvent(*choice.FinishReason)
+			finishReason := *choice.FinishReason
+			if status == "completed" && isExactUpstreamRefusalItems(result.Output) {
+				status = "failed"
+				finishReason = model.FinishReasonContentFilter.String()
+			}
 			result.Status = lo.ToPtr(status)
 			if status == "failed" && result.Error == nil {
-				result.Error = responsesErrorForFinishReason(*choice.FinishReason)
+				result.Error = responsesErrorForFinishReason(finishReason)
 			}
 		}
 	}
@@ -2606,15 +2617,38 @@ func validateReasoningSummary(summary string) string {
 // Length-truncated or paused turns map to response.incomplete; safety /
 // refusal / error-class stops map to response.failed; everything else is
 // the normal response.completed.
+func isExactUpstreamRefusalItems(items []ResponsesItem) bool {
+	var text strings.Builder
+	for _, item := range items {
+		switch item.Type {
+		case "function_call", "custom_tool_call", "mcp_call":
+			return false
+		case "message":
+			if item.Content == nil {
+				continue
+			}
+			if item.Content.Text != nil {
+				text.WriteString(*item.Content.Text)
+			}
+			for _, part := range item.Content.Items {
+				if part.Text != nil {
+					text.WriteString(*part.Text)
+				}
+			}
+		}
+	}
+	return strings.EqualFold(strings.TrimSpace(text.String()), "Sorry, I can't respond to this question.")
+}
+
 func responsesErrorForFinishReason(finishReason string) *ResponsesError {
 	r := model.ParseFinishReason(finishReason)
 	code := r.String()
 	if code == "" {
 		code = "upstream_failed"
 	}
-	msg := fmt.Sprintf("upstream response failed (finish_reason=%s)", code)
+	msg := fmt.Sprintf("upstream response failed (finish_reason=%s); please retry your request", code)
 	if r.IsSafetyBlock() {
-		msg = fmt.Sprintf("upstream response blocked by content filter (finish_reason=%s)", code)
+		msg = fmt.Sprintf("upstream response blocked by content filter (finish_reason=%s); please retry your request", code)
 	}
 	return &ResponsesError{
 		Code:    code,

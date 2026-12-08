@@ -1,6 +1,13 @@
 package openai
 
-import "testing"
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/bestruirui/octopus/internal/transformer/model"
+)
 
 func TestValidateReasoningEffort(t *testing.T) {
 	cases := map[string]string{
@@ -66,5 +73,76 @@ func TestResponsesTerminalEvent(t *testing.T) {
 			t.Errorf("responsesTerminalEvent(%q) = (%q, %q), want (%q, %q)",
 				tc.finish, gotEvent, gotStatus, tc.wantEvent, tc.wantStatus)
 		}
+	}
+}
+
+
+func TestCompleteStreamResponseContentFilterPopulatesError(t *testing.T) {
+	in := &ResponseInbound{}
+	// Emit a reasoning delta, then finish with content_filter and [DONE].
+	events := []model.StreamEvent{
+		{Kind: model.StreamEventKindMessageStart, ID: "chatcmpl-cf", Model: "deepseek-v4.1-flash"},
+		{Kind: model.StreamEventKindThinkingDelta, Delta: &model.StreamDelta{Thinking: "checking..."}},
+		{Kind: model.StreamEventKindMessageStop, StopReason: model.FinishReasonContentFilter},
+		{Kind: model.StreamEventKindDone},
+	}
+	out, err := in.TransformStreamEvents(context.Background(), events)
+	if err != nil {
+		t.Fatalf("TransformStreamEvents error: %v", err)
+	}
+	wire := string(out)
+	if !strings.Contains(wire, `"type":"response.failed"`) {
+		t.Fatalf("expected response.failed event, got: %s", wire)
+	}
+	if !strings.Contains(wire, `"code":"content_filter"`) {
+		t.Fatalf("expected error.code=content_filter in response.failed, got: %s", wire)
+	}
+	if strings.Contains(wire, `"type":"response.completed"`) {
+		t.Fatalf("unexpected response.completed on content_filter: %s", wire)
+	}
+}
+
+func TestConvertToResponsesAPIResponseContentFilterPopulatesError(t *testing.T) {
+	reason := "content_filter"
+	content := "Sorry, I can't respond to this question."
+	resp := convertToResponsesAPIResponse(&model.InternalLLMResponse{
+		ID:    "chatcmpl-cf-nonstream",
+		Model: "deepseek-v4.1-flash",
+		Choices: []model.Choice{
+			{
+				Index:        0,
+				FinishReason: &reason,
+				Message: &model.Message{
+					Role:    "assistant",
+					Content: model.MessageContent{Content: &content},
+				},
+			},
+		},
+	})
+	if resp.Status == nil || *resp.Status != "failed" {
+		t.Fatalf("status=%v, want failed", resp.Status)
+	}
+	if resp.Error == nil || resp.Error.Code != "content_filter" || !strings.Contains(resp.Error.Message, "content_filter") {
+		b, _ := json.Marshal(resp)
+		t.Fatalf("expected content_filter error details, got: %s", b)
+	}
+}
+
+func TestResponseInboundResetForRetry(t *testing.T) {
+	trunc := "auto"
+	in := &ResponseInbound{
+		hasResponseCreated: true,
+		hasFinished:        true,
+		responseCompleted:  true,
+		finalFinishReason:  "content_filter",
+		truncation:         &trunc,
+		sequenceNumber:     7,
+	}
+	in.ResetForRetry()
+	if in.hasResponseCreated || in.hasFinished || in.responseCompleted || in.finalFinishReason != "" || in.sequenceNumber != 0 {
+		t.Fatalf("ResetForRetry left stale stream state: %+v", in)
+	}
+	if in.truncation == nil || *in.truncation != "auto" {
+		t.Fatalf("ResetForRetry lost truncation option: %v", in.truncation)
 	}
 }

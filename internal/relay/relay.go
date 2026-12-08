@@ -167,6 +167,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 
 	var lastErr error
 	var lastResult attemptResult
+	attemptedAny := false
 
 	// 同通道重试次数：启用时使用配置值，否则 1 次（不重试）
 	maxSameChannelRetries := 1
@@ -282,6 +283,11 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 				outAdapter = outbound.Get(channel.Type)
 			}
 
+			if attemptedAny {
+				req.inAdapter = resetInboundAdapter(inboundType, req.inAdapter)
+			}
+			attemptedAny = true
+
 			// 构造尝试级上下文
 			ra := &relayAttempt{
 				relayRequest:         req,
@@ -296,7 +302,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 				configuredChannel.Type == outbound.OutboundTypeAuto &&
 				resolution.Source != channelroute.SourceOverride &&
 				resolution.Source != channelroute.SourceRequired &&
-				!result.Success && !result.Written && !result.Canceled && !result.ResetConversation && !result.FirstTokenTimeout {
+				!result.Success && !result.Written && !result.Canceled && !result.ResetConversation && !result.FirstTokenTimeout && !result.ContentFiltered {
 				suggested, mismatch := detectProtocolFallback(result.StatusCode, inboundType, result.Err)
 				if mismatch {
 					if fallbackType, ok := channelroute.Fallback(*configuredChannel, channel.Type, suggested); ok {
@@ -326,18 +332,23 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 					}
 				}
 			}
-			if result.Success || result.Written || result.Canceled || result.ResetConversation || result.FirstTokenTimeout || iter.HasSiteBackup() || !isRetryableStatus(result.StatusCode) {
+			if result.Success || result.Written || result.Canceled || result.ResetConversation || result.FirstTokenTimeout || result.ContentFiltered || iter.HasSiteBackup() || !isRetryableStatus(result.StatusCode) {
 				break
 			}
 		}
 
-		// 同通道重试耗尽后记录熔断器失败
-		if !result.Success && !result.Written && !result.Canceled && !result.ResetConversation {
-			failureKind := circuitFailureKind(group.RetryEnabled && !iter.HasSiteBackup(), result.StatusCode)
-			balancer.RecordFailure(channel.ID, usedKey.ID, internalRequest.Model, failureKind)
-			outlierwindow.Report(channel.ID, false, result.StatusCode, time.Now())
-			if failureKind == balancer.FailureHard {
-				maybeLearnManagedRoute(c.Request.Context(), channel.ID, internalRequest.Model, inboundType, result.Err)
+		// 同通道重试耗尽后记录熔断器失败；content_filter 即使已写出部分流式内容也需降级该渠道并记失败
+		if !result.Success && !result.Canceled && !result.ResetConversation {
+			if result.ContentFiltered {
+				balancer.DemoteChannel(apiKeyID, requestModel, channel.ID, balancer.DefaultContentFilterDemoteTTL)
+			}
+			if !result.Written || result.ContentFiltered {
+				failureKind := circuitFailureKind(group.RetryEnabled && !iter.HasSiteBackup(), result.StatusCode)
+				balancer.RecordFailure(channel.ID, usedKey.ID, internalRequest.Model, failureKind)
+				outlierwindow.Report(channel.ID, false, result.StatusCode, time.Now())
+				if failureKind == balancer.FailureHard && !result.ContentFiltered {
+					maybeLearnManagedRoute(c.Request.Context(), channel.ID, internalRequest.Model, inboundType, result.Err)
+				}
 			}
 		}
 
@@ -422,6 +433,8 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	var imageErr *imagesUpstreamError
 	if errors.As(lastErr, &imageErr) {
 		message = imageErr.publicMessage()
+	} else if isContentFilterError(lastErr) {
+		message = "upstream content filtered"
 	}
 	// 透传 429/503 状态码和 Retry-After 头，让客户端 SDK 的重试机制接管
 	if isPassthroughStatus(lastResult.StatusCode) {
@@ -436,6 +449,17 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		return
 	}
 	hb.FlushOrError(c, http.StatusBadGateway, "channel failed")
+}
+
+func resetInboundAdapter(inboundType inbound.InboundType, current model.Inbound) model.Inbound {
+	if resetter, ok := current.(interface{ ResetForRetry() }); ok {
+		resetter.ResetForRetry()
+		return current
+	}
+	if fresh := inbound.Get(inboundType); fresh != nil {
+		return fresh
+	}
+	return current
 }
 
 func circuitFailureKind(retryEnabled bool, statusCode int) balancer.FailureKind {
@@ -488,8 +512,9 @@ func (ra *relayAttempt) attempt() attemptResult {
 			RequestSuccess: 1,
 		})
 
-		// 熔断器：记录成功
+		// 熔断器：记录成功，并清除该渠道的内容过滤降级标记
 		balancer.RecordSuccess(ra.channel.ID, ra.usedKey.ID, ra.internalRequest.Model)
+		balancer.ClearChannelDemotion(ra.apiKeyID, ra.requestModel, ra.channel.ID)
 		// 会话保持：更新粘性记录
 		balancer.SetSticky(ra.apiKeyID, ra.requestModel, ra.channel.ID, ra.usedKey.ID)
 
@@ -534,11 +559,13 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// 避免重试期间过早触发熔断
 
 	firstTokenTimeout := isFirstTokenTimeout(nil, fwdErr)
+	contentFiltered := isContentFilterError(fwdErr)
 	return attemptResult{
 		Success:           false,
 		Written:           written,
 		ResetConversation: statusCode == http.StatusConflict && needsConversationRestart(relayErrorMessage(fwdErr)),
 		FirstTokenTimeout: firstTokenTimeout,
+		ContentFiltered:   contentFiltered,
 		Err:               fmt.Errorf("channel %s failed: %w", ra.channel.Name, fwdErr),
 		StatusCode:        statusCode,
 		RetryAfter:        ra.retryAfter,
@@ -976,6 +1003,9 @@ func (ra *relayAttempt) handleResponsePassthrough(ctx context.Context, response 
 	if err != nil {
 		return fmt.Errorf("failed to read response body: %w", err)
 	}
+	if err := inspectRawNonStreamContentFilter(ra.internalRequest.RawAPIFormat, body); err != nil {
+		return err
+	}
 
 	contentType := response.Header.Get("Content-Type")
 	if contentType == "" {
@@ -1323,10 +1353,16 @@ func (ra *relayAttempt) handleStreamResponseWithSourceV2(ctx context.Context, re
 	// Validate provider completion before the inbound adapter can synthesize
 	// a terminal event from a bare transport marker.
 	completion := &upstreamStreamCompletion{}
+	var processor *stream.StreamProcessor
 	transform := func(ctx context.Context, data []byte) ([]byte, error) {
 		ra.metrics.countOutputText(data)
 		if err := completion.observe(data); err != nil {
 			return nil, err
+		}
+		// If upstream trips content_filter before any payload has been committed
+		// to the client, abort immediately so Handler can fail over cleanly.
+		if completion.contentFiltered && (processor == nil || !processor.PayloadWritten()) {
+			return nil, contentFilterError(model.FinishReasonContentFilter)
 		}
 		if ra.relayKit != nil && ra.relayKit.stream != nil {
 			return ra.transformRelayKitStream(ctx, data)
@@ -1345,7 +1381,7 @@ func (ra *relayAttempt) handleStreamResponseWithSourceV2(ctx context.Context, re
 		source = stream.NewSSESource(response.Body, maxSSEEventSize)
 	}
 	writer := ra.getStreamWriter()
-	processor := stream.NewStreamProcessor(stream.StreamConfig{
+	processor = stream.NewStreamProcessor(stream.StreamConfig{
 		Source:   source,
 		Complete: completion.complete,
 		OnFinish: func(ctx context.Context, _ []byte) error {
@@ -1474,14 +1510,24 @@ func (ra *relayAttempt) handleStreamResponsePassthroughV2(ctx context.Context, r
 					break
 				}
 				var probe struct {
-					Type  string           `json:"type"`
-					Error *json.RawMessage `json:"error"`
+					Type    string           `json:"type"`
+					Error   *json.RawMessage `json:"error"`
+					Choices []struct {
+						FinishReason *string `json:"finish_reason"`
+					} `json:"choices"`
 				}
 				if json.Unmarshal([]byte(event.Data), &probe) != nil {
 					continue
 				}
+				hasFinishReason := false
+				for _, ch := range probe.Choices {
+					if ch.FinishReason != nil && *ch.FinishReason != "" {
+						hasFinishReason = true
+						break
+					}
+				}
 				if event.Type == "error" || probe.Type == "error" || probe.Type == "response.failed" || probe.Type == "response.incomplete" ||
-					probe.Type == "response.cancelled" || probe.Type == "response.canceled" || probe.Error != nil {
+					probe.Type == "response.cancelled" || probe.Type == "response.canceled" || probe.Error != nil || hasFinishReason {
 					if err := inspectSSEEventError(ra.internalRequest.RawAPIFormat, event.Type, []byte(event.Data)); err != nil {
 						return err
 					}
@@ -1646,6 +1692,9 @@ func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Respo
 	}
 	internalResponse, err := ra.decodeUpstreamResponse(ctx, response)
 	if err != nil {
+		return err
+	}
+	if err := inspectInternalContentFilter(internalResponse); err != nil {
 		return err
 	}
 

@@ -70,6 +70,13 @@ type ResponseInbound struct {
 	storedResponse *model.InternalLLMResponse
 }
 
+// ResetForRetry clears streaming/response state before retrying on another
+// channel while preserving request-scoped options captured in TransformRequest.
+func (i *ResponseInbound) ResetForRetry() {
+	truncation := i.truncation
+	*i = ResponseInbound{truncation: truncation}
+}
+
 func (i *ResponseInbound) TransformRequest(ctx context.Context, body []byte) (*model.InternalLLMRequest, error) {
 	var req ResponsesRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -300,11 +307,15 @@ func (i *ResponseInbound) completeStreamResponse(rawOutput json.RawMessage) []by
 			output = items
 		}
 	}
-	return i.enqueueEvent(&ResponsesStreamEvent{Type: eventType, Response: &ResponsesResponse{
+	resp := &ResponsesResponse{
 		Object: "response", ID: i.responseID, Model: i.model, CreatedAt: i.createdAt,
 		Status: &status, Truncation: i.truncation, Output: output,
 		Usage: ConvertUsageToResponses(i.usage),
-	}})
+	}
+	if status == "failed" {
+		resp.Error = responsesErrorForFinishReason(i.finalFinishReason)
+	}
+	return i.enqueueEvent(&ResponsesStreamEvent{Type: eventType, Response: resp})
 }
 
 func (i *ResponseInbound) enqueueEvent(ev *ResponsesStreamEvent) []byte {
@@ -2361,6 +2372,9 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 		if choice.FinishReason != nil {
 			_, status := responsesTerminalEvent(*choice.FinishReason)
 			result.Status = lo.ToPtr(status)
+			if status == "failed" && result.Error == nil {
+				result.Error = responsesErrorForFinishReason(*choice.FinishReason)
+			}
 		}
 	}
 
@@ -2592,6 +2606,22 @@ func validateReasoningSummary(summary string) string {
 // Length-truncated or paused turns map to response.incomplete; safety /
 // refusal / error-class stops map to response.failed; everything else is
 // the normal response.completed.
+func responsesErrorForFinishReason(finishReason string) *ResponsesError {
+	r := model.ParseFinishReason(finishReason)
+	code := r.String()
+	if code == "" {
+		code = "upstream_failed"
+	}
+	msg := fmt.Sprintf("upstream response failed (finish_reason=%s)", code)
+	if r.IsSafetyBlock() {
+		msg = fmt.Sprintf("upstream response blocked by content filter (finish_reason=%s)", code)
+	}
+	return &ResponsesError{
+		Code:    code,
+		Message: msg,
+	}
+}
+
 func responsesTerminalEvent(finishReason string) (eventType string, status string) {
 	r := model.ParseFinishReason(finishReason)
 	switch {

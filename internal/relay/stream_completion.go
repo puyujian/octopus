@@ -14,10 +14,11 @@ import (
 // adapters may emit their own finish events, which cannot prove upstream
 // completion. Only small protocol metadata is retained, never response text.
 type upstreamStreamCompletion struct {
-	format   model.APIFormat
-	terminal bool
-	done     bool
-	choices  map[int]bool
+	format          model.APIFormat
+	terminal        bool
+	done            bool
+	contentFiltered bool
+	choices         map[int]bool
 }
 
 func (s *upstreamStreamCompletion) observe(data []byte) error {
@@ -31,7 +32,13 @@ func (s *upstreamStreamCompletion) observe(data []byte) error {
 		return nil
 	}
 	var event struct {
-		Type    string `json:"type"`
+		Type     string `json:"type"`
+		Response *struct {
+			Error *struct {
+				Code    json.RawMessage `json:"code"`
+				Message string          `json:"message"`
+			} `json:"error"`
+		} `json:"response"`
 		Choices []struct {
 			Index        int     `json:"index"`
 			FinishReason *string `json:"finish_reason"`
@@ -53,6 +60,12 @@ func (s *upstreamStreamCompletion) observe(data []byte) error {
 		switch event.Type {
 		case "response.completed", "response.failed", "response.incomplete", "response.cancelled", "response.canceled":
 			s.terminal = true
+			if event.Type == "response.failed" && event.Response != nil && event.Response.Error != nil {
+				code := strings.Trim(strings.TrimSpace(string(event.Response.Error.Code)), `"`)
+				if model.ParseFinishReason(code) == model.FinishReasonContentFilter || strings.Contains(strings.ToLower(event.Response.Error.Message), "content_filter") {
+					s.contentFiltered = true
+				}
+			}
 		}
 	case event.Type == "message_start" || event.Type == "message_delta" || event.Type == "message_stop":
 		s.format = model.APIFormatAnthropicMessage
@@ -62,7 +75,11 @@ func (s *upstreamStreamCompletion) observe(data []byte) error {
 	case len(event.Choices) > 0:
 		s.format = model.APIFormatOpenAIChatCompletion
 		for _, choice := range event.Choices {
-			s.observeChoice(choice.Index, choice.FinishReason != nil && *choice.FinishReason != "")
+			finished := choice.FinishReason != nil && *choice.FinishReason != ""
+			s.observeChoice(choice.Index, finished)
+			if finished && model.FinishReasonFromOpenAI(*choice.FinishReason) == model.FinishReasonContentFilter {
+				s.contentFiltered = true
+			}
 		}
 	case len(event.Candidates) > 0:
 		s.format = model.APIFormatGeminiContents
@@ -109,20 +126,30 @@ func (ra *relayAttempt) finishConvertedStream(ctx context.Context, completion *u
 		return stream.ErrIncompleteUpstreamStream
 	}
 	if ra.relayKit != nil && ra.relayKit.stream != nil {
-		return ra.finishRelayKitStream(ctx)
-	}
-	if completion.done || ctx.Err() != nil {
+		if err := ra.finishRelayKitStream(ctx, completion.contentFiltered); err != nil {
+			return err
+		}
+		if completion.contentFiltered {
+			return contentFilterError(model.FinishReasonContentFilter)
+		}
 		return nil
 	}
-	data, err := ra.inAdapter.TransformStream(ctx, &model.InternalLLMResponse{Object: "[DONE]"})
-	if err != nil || len(data) == 0 {
-		return err
+	if !completion.done && ctx.Err() == nil {
+		data, err := ra.inAdapter.TransformStream(ctx, &model.InternalLLMResponse{Object: "[DONE]"})
+		if err != nil {
+			return err
+		}
+		if len(data) > 0 {
+			writer := ra.getStreamWriter()
+			if _, err := writer.Write(data); err != nil {
+				return err
+			}
+			writer.Flush()
+		}
 	}
-	writer := ra.getStreamWriter()
-	if _, err := writer.Write(data); err != nil {
-		return err
+	if completion.contentFiltered {
+		return contentFilterError(model.FinishReasonContentFilter)
 	}
-	writer.Flush()
 	return nil
 }
 

@@ -229,6 +229,9 @@ func (ra *relayAttempt) handleRelayKitResponse(ctx context.Context, response *ht
 	if err != nil {
 		return err
 	}
+	if err := inspectInternalContentFilter(internal); err != nil {
+		return err
+	}
 	wire, err := ra.inAdapter.TransformResponse(ctx, internal)
 	if err != nil {
 		return fmt.Errorf("failed to transform inbound response: %w", err)
@@ -436,18 +439,27 @@ func (c *relayKitConversion) failStream(code, message string) []byte {
 	return output
 }
 
-func (ra *relayAttempt) finishRelayKitStream(ctx context.Context) error {
+func (ra *relayAttempt) finishRelayKitStream(ctx context.Context, contentFiltered bool) error {
 	if ctx.Err() != nil {
 		return nil
 	}
 	conversion := ra.relayKit
-	events, err := relayconvert.FinalizeStreamResponse(ctx, conversion.meta, conversion.stream)
-	if err != nil {
-		return err
+	var data []byte
+	if contentFiltered && conversion.client == relayTypes.RelayFormatOpenAIResponses {
+		data = conversion.failStream(
+			model.FinishReasonContentFilter.String(),
+			"upstream response blocked by content filter (finish_reason=content_filter)",
+		)
 	}
-	data, err := conversion.encodeStream(events)
-	if err != nil {
-		return err
+	if len(data) == 0 {
+		events, err := relayconvert.FinalizeStreamResponse(ctx, conversion.meta, conversion.stream)
+		if err != nil {
+			return err
+		}
+		data, err = conversion.encodeStream(events)
+		if err != nil {
+			return err
+		}
 	}
 	if conversion.client == relayTypes.RelayFormatOpenAI || conversion.client == relayTypes.RelayFormatOpenAIResponses {
 		data = append(data, "data: [DONE]\n\n"...)

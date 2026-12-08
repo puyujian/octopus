@@ -154,6 +154,7 @@ type attemptResult struct {
 	Canceled          bool          // 是否由下游请求取消或超时触发
 	ResetConversation bool          // 是否需要立即重置连续会话并停止后续 failover
 	FirstTokenTimeout bool          // 是否由首字超时触发，用于直接切换渠道
+	ContentFiltered   bool          // 是否由上游 content_filter 触发，标记失败并降级渠道
 	Err               error         // 失败时的错误
 	StatusCode        int           // 上游 HTTP 状态码（0 = 连接错误）
 	RetryAfter        time.Duration // 解析的 Retry-After 值

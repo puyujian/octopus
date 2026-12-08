@@ -13,6 +13,58 @@ import (
 )
 
 var errUpstreamStreamError = errors.New("upstream stream error event")
+var errUpstreamContentFilter = errors.New("upstream content filter")
+
+func isContentFilterError(err error) bool {
+	return errors.Is(err, errUpstreamContentFilter)
+}
+
+func contentFilterError(reason model.FinishReason) error {
+	if reason == "" {
+		reason = model.FinishReasonContentFilter
+	}
+	return fmt.Errorf("%w: %w: finish_reason=%s", errUpstreamStreamError, errUpstreamContentFilter, reason)
+}
+
+func inspectInternalContentFilter(resp *model.InternalLLMResponse) error {
+	if resp == nil {
+		return nil
+	}
+	for _, choice := range resp.Choices {
+		if choice.FinishReason != nil && model.FinishReasonFromOpenAI(*choice.FinishReason) == model.FinishReasonContentFilter {
+			return contentFilterError(model.FinishReasonContentFilter)
+		}
+	}
+	return nil
+}
+
+func inspectRawNonStreamContentFilter(format model.APIFormat, body []byte) error {
+	if len(body) == 0 {
+		return nil
+	}
+	switch format {
+	case model.APIFormatOpenAIChatCompletion:
+		return inspectOpenAIChatEvent(body)
+	case model.APIFormatOpenAIResponse:
+		var probe struct {
+			Status string `json:"status"`
+			Error  *struct {
+				Code    json.RawMessage `json:"code"`
+				Message string          `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(body, &probe) != nil {
+			return nil
+		}
+		if probe.Status == "failed" && probe.Error != nil {
+			code := strings.Trim(strings.TrimSpace(string(probe.Error.Code)), `"`)
+			if model.ParseFinishReason(code) == model.FinishReasonContentFilter || strings.Contains(strings.ToLower(probe.Error.Message), "content_filter") {
+				return contentFilterError(model.FinishReasonContentFilter)
+			}
+		}
+	}
+	return nil
+}
 
 // inspectSSEStart scans the growing buffer one line at a time. A passthrough
 // read may contain several events or end halfway through a line.
@@ -185,25 +237,33 @@ func extractSSEData(output []byte) []byte {
 
 func inspectOpenAIChatEvent(data []byte) error {
 	var probe struct {
-		Error *json.RawMessage `json:"error,omitempty"`
+		Error   *json.RawMessage `json:"error,omitempty"`
+		Choices []struct {
+			FinishReason *string `json:"finish_reason,omitempty"`
+		} `json:"choices,omitempty"`
 	}
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return nil
 	}
-	if probe.Error == nil || string(*probe.Error) == "null" {
-		return nil
+	if probe.Error != nil && string(*probe.Error) != "null" {
+		var detail struct {
+			Message string `json:"message"`
+			Type    string `json:"type"`
+			Code    string `json:"code"`
+		}
+		_ = json.Unmarshal(*probe.Error, &detail)
+		msg := detail.Message
+		if msg == "" {
+			msg = "upstream stream error"
+		}
+		return fmt.Errorf("%w: %s", errUpstreamStreamError, msg)
 	}
-	var detail struct {
-		Message string `json:"message"`
-		Type    string `json:"type"`
-		Code    string `json:"code"`
+	for _, choice := range probe.Choices {
+		if choice.FinishReason != nil && model.FinishReasonFromOpenAI(*choice.FinishReason) == model.FinishReasonContentFilter {
+			return contentFilterError(model.FinishReasonContentFilter)
+		}
 	}
-	_ = json.Unmarshal(*probe.Error, &detail)
-	msg := detail.Message
-	if msg == "" {
-		msg = "upstream stream error"
-	}
-	return fmt.Errorf("%w: %s", errUpstreamStreamError, msg)
+	return nil
 }
 
 func inspectOpenAIResponseEvent(eventType string, data []byte) error {
@@ -233,7 +293,15 @@ func inspectOpenAIResponseEvent(eventType string, data []byte) error {
 	switch eventType {
 	case "response.failed":
 		if probe.Response != nil && probe.Response.Error != nil {
-			return fmt.Errorf("%w: %s", errUpstreamStreamError, probe.Response.Error.Message)
+			code := strings.Trim(strings.TrimSpace(string(probe.Response.Error.Code)), `"`)
+			msg := probe.Response.Error.Message
+			if model.ParseFinishReason(code) == model.FinishReasonContentFilter || strings.Contains(strings.ToLower(msg), "content_filter") {
+				if msg == "" {
+					msg = "finish_reason=content_filter"
+				}
+				return fmt.Errorf("%w: %w: %s", errUpstreamStreamError, errUpstreamContentFilter, msg)
+			}
+			return fmt.Errorf("%w: %s", errUpstreamStreamError, msg)
 		}
 		return fmt.Errorf("%w: response failed", errUpstreamStreamError)
 	case "response.incomplete":

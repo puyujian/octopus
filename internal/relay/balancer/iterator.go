@@ -63,7 +63,7 @@ func NewIteratorWithPreference(group model.Group, apiKeyID int, requestModel str
 
 	stickyIdx := -1
 	stickyKeyID := 0
-	if preferred != nil && preferred.ChannelID > 0 {
+	if preferred != nil && preferred.ChannelID > 0 && !IsChannelDemoted(apiKeyID, requestModel, preferred.ChannelID) {
 		for i, item := range candidates {
 			if item.ChannelID == preferred.ChannelID {
 				moveCandidateFirst(candidates, i)
@@ -75,7 +75,7 @@ func NewIteratorWithPreference(group model.Group, apiKeyID int, requestModel str
 	}
 	if stickyIdx < 0 && group.SessionKeepTime > 0 {
 		stickyTTL := time.Duration(group.SessionKeepTime) * time.Second
-		if sticky := GetSticky(apiKeyID, requestModel, stickyTTL); sticky != nil {
+		if sticky := GetSticky(apiKeyID, requestModel, stickyTTL); sticky != nil && !IsChannelDemoted(apiKeyID, requestModel, sticky.ChannelID) {
 			for i, item := range candidates {
 				if item.ChannelID == sticky.ChannelID && (item.siteRoute == nil || item.lowestPrice) {
 					moveCandidateFirst(candidates, i)
@@ -84,6 +84,20 @@ func NewIteratorWithPreference(group model.Group, apiKeyID int, requestModel str
 					break
 				}
 			}
+		}
+	}
+	if len(candidates) > 1 {
+		normal := make([]iteratorCandidate, 0, len(candidates))
+		demoted := make([]iteratorCandidate, 0)
+		for _, item := range candidates {
+			if IsChannelDemoted(apiKeyID, requestModel, item.ChannelID) {
+				demoted = append(demoted, item)
+			} else {
+				normal = append(normal, item)
+			}
+		}
+		if len(demoted) > 0 && len(normal) > 0 {
+			candidates = append(normal, demoted...)
 		}
 	}
 

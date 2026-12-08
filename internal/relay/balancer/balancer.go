@@ -139,4 +139,5 @@ func Reset() {
 	roundRobinCounter = 0
 	globalBreaker = sync.Map{}
 	globalSession = sync.Map{}
+	globalDemotions = sync.Map{}
 }

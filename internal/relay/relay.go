@@ -146,8 +146,6 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		metrics.SetWSMode(dbmodel.RelayLogWSModeReplay)
 		metrics.SetWSRecovery(dbmodel.RelayLogWSRecoveryReplay)
 	}
-	responsesPassthroughRequired := internalRequest.HasOpenAIResponsesPassthrough()
-	responsesPassthroughCapableFound := false
 
 	// 请求级上下文
 	req := &relayRequest{
@@ -165,6 +163,8 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		heartbeat:          hb,
 	}
 
+	var toolErr error
+	var compatibleChannel bool
 	var lastErr error
 	var lastResult attemptResult
 	attemptedAny := false
@@ -206,14 +206,6 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		effectiveChannel := *configuredChannel
 		effectiveChannel.Type = resolution.Type
 		channel = &effectiveChannel
-		if responsesPassthroughRequired {
-			if resolution.Type == outbound.OutboundTypeOpenAIResponse {
-				responsesPassthroughCapableFound = true
-			} else {
-				iter.Skip(channel.ID, 0, channel.Name, "openai responses passthrough required")
-				continue
-			}
-		}
 
 		// 出站适配器
 		outAdapter := outbound.Get(channel.Type)
@@ -231,6 +223,13 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 			iter.Skip(channel.ID, 0, channel.Name, "channel type not compatible with chat request")
 			continue
 		}
+
+		if err := channel.Type.ValidateTools(internalRequest); err != nil {
+			toolErr = err
+			iter.Skip(channel.ID, 0, channel.Name, err.Error())
+			continue
+		}
+		compatibleChannel = true
 
 		// 设置实际模型
 		internalRequest.Model = item.ModelName
@@ -309,7 +308,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 						fallbackChannel := *configuredChannel
 						fallbackChannel.Type = fallbackType
 						fallbackAdapter := outbound.Get(fallbackType)
-						if fallbackAdapter != nil &&
+						if fallbackAdapter != nil && fallbackType.ValidateTools(internalRequest) == nil &&
 							(!internalRequest.IsEmbeddingRequest() || outbound.IsEmbeddingChannelType(fallbackType)) &&
 							(!internalRequest.IsChatRequest() || outbound.IsChatChannelType(fallbackType)) {
 							protocolFallbackUsed = true
@@ -421,10 +420,9 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	}
 
 	// 所有候选通道均失败
-	if responsesPassthroughRequired && !responsesPassthroughCapableFound {
-		err := fmt.Errorf("openai responses native tools require an openai responses channel")
-		metrics.SaveWithChannelStats(c.Request.Context(), false, err, iter.Attempts(), false)
-		hb.FlushOrError(c, http.StatusBadRequest, "当前请求包含 OpenAI Responses 原生工具，仅支持 OpenAI Responses 通道直通")
+	if toolErr != nil && !compatibleChannel {
+		metrics.SaveWithChannelStats(c.Request.Context(), false, toolErr, iter.Attempts(), false)
+		hb.FlushOrError(c, http.StatusBadRequest, toolErr.Error())
 		return
 	}
 	metrics.SaveWithChannelStats(c.Request.Context(), false, lastErr, iter.Attempts(), false)

@@ -1,6 +1,8 @@
 package outbound
 
 import (
+	"fmt"
+
 	"github.com/bestruirui/octopus/internal/transformer/model"
 	outAnthropic "github.com/bestruirui/octopus/internal/transformer/outbound/anthropic"
 	"github.com/bestruirui/octopus/internal/transformer/outbound/gemini"
@@ -76,6 +78,21 @@ var outboundFactories = map[OutboundType]func() model.Outbound{
 func Get(outboundType OutboundType) model.Outbound {
 	if factory, ok := outboundFactories[outboundType]; ok {
 		return factory()
+	}
+	return nil
+}
+
+func (t OutboundType) ValidateTools(req *model.InternalLLMRequest) error {
+	if t != OutboundTypeOpenAIResponse && req.HasOpenAIResponsesPassthrough() {
+		return fmt.Errorf("当前请求包含 OpenAI Responses 原生工具，仅支持 OpenAI Responses 通道直通")
+	}
+	switch t {
+	case OutboundTypeOpenAIChat:
+		return req.ValidateToolsFor(model.APIFormatOpenAIChatCompletion)
+	case OutboundTypeAnthropic:
+		return req.ValidateToolsFor(model.APIFormatAnthropicMessage)
+	case OutboundTypeGemini:
+		return req.ValidateToolsFor(model.APIFormatGeminiContents)
 	}
 	return nil
 }

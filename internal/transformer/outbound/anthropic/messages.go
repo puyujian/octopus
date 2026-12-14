@@ -81,11 +81,8 @@ func (o *MessageOutbound) TransformRequest(ctx context.Context, request *model.I
 	if request == nil {
 		return nil, fmt.Errorf("request is nil")
 	}
-	for _, tool := range request.Tools {
-		if tool.Type == "web_search" && tool.WebSearch != nil &&
-			tool.WebSearch.ExternalWebAccess != nil && !*tool.WebSearch.ExternalWebAccess {
-			return nil, fmt.Errorf("Anthropic web search cannot preserve external_web_access=false")
-		}
+	if err := request.ValidateToolsFor(model.APIFormatAnthropicMessage); err != nil {
+		return nil, err
 	}
 
 	request.NormalizeMessages()

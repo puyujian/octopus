@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -367,6 +368,7 @@ func (o *ResponseOutbound) TransformStreamEvent(ctx context.Context, eventData [
 		}
 
 	case "response.function_call_arguments.delta":
+		streamEvent.OutputIndex = o.functionOutputIndex(streamEvent.OutputIndex, valueOrEmpty(streamEvent.ItemID), streamEvent.CallID)
 		o.mergeFunctionCallDelta(streamEvent)
 		if streamEvent.Delta != "" {
 			toolCall := model.ToolCall{
@@ -381,18 +383,17 @@ func (o *ResponseOutbound) TransformStreamEvent(ctx context.Context, eventData [
 			events = append(events, model.StreamEvent{Kind: model.StreamEventKindToolCallDelta, ID: base.ID, Model: base.Model, Index: base.Index, ToolCall: &toolCall, Delta: &model.StreamDelta{Arguments: streamEvent.Delta}})
 		}
 
-	case "response.output_item.added":
-		o.mergeOutputItemAdded(streamEvent)
+	case "response.function_call_arguments.done":
+		item := ResponsesItem{Type: "function_call", ID: valueOrEmpty(streamEvent.ItemID), CallID: streamEvent.CallID,
+			Name: streamEvent.Name, Namespace: streamEvent.Namespace, Arguments: streamEvent.Arguments}
+		return o.reconcileFunctionCall(events, streamEvent.OutputIndex, item)
+
+	case "response.output_item.added", "response.output_item.done":
 		if streamEvent.Item != nil && streamEvent.Item.Type == "function_call" {
-			toolCall := model.ToolCall{
-				Index: o.toolCallIndexFor(streamEvent.OutputIndex),
-				ID:    streamEvent.Item.CallID,
-				Type:  "function",
-				Function: model.FunctionCall{
-					Name: streamEvent.Item.Name,
-				},
-			}
-			events = append(events, model.StreamEvent{Kind: model.StreamEventKindToolCallStart, ID: base.ID, Model: base.Model, Index: base.Index, ToolCall: &toolCall})
+			return o.reconcileFunctionCall(events, streamEvent.OutputIndex, *streamEvent.Item)
+		}
+		if streamEvent.Type == "response.output_item.added" {
+			o.mergeOutputItemAdded(streamEvent)
 		}
 
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
@@ -422,6 +423,15 @@ func (o *ResponseOutbound) TransformStreamEvent(ctx context.Context, eventData [
 			if respErr != nil {
 				events = append(events, model.StreamEvent{Kind: model.StreamEventKindError, ID: base.ID, Model: base.Model, Error: respErr})
 				return events, nil
+			}
+			for index, item := range streamEvent.Response.Output {
+				if item.Type == "function_call" {
+					var err error
+					events, err = o.reconcileFunctionCall(events, index, item)
+					if err != nil {
+						return nil, err
+					}
+				}
 			}
 			if finishReason != nil && *finishReason == "stop" && o.responseCarriesFunctionCall(streamEvent.Response) {
 				finishReason = lo.ToPtr("tool_calls")
@@ -2064,6 +2074,71 @@ func (o *ResponseOutbound) mergeOutputTextDelta(event ResponsesStreamEvent) {
 	o.outputItems[event.OutputIndex] = item
 }
 
+// Some providers identify a call by item_id or call_id without repeating output_index.
+func (o *ResponseOutbound) functionOutputIndex(index int, itemID, callID string) int {
+	matches := func(item ResponsesItem) bool {
+		return (callID != "" && item.CallID == callID) ||
+			(itemID != "" && (item.ID == itemID || item.CallID == itemID))
+	}
+	if itemID == "" && callID == "" || matches(o.outputItems[index]) {
+		return index
+	}
+	for n := range o.toolCallIndexes {
+		if matches(o.outputItems[n]) {
+			return n
+		}
+	}
+	return index
+}
+
+// Follow AxonHub's function_call_arguments.done reconciliation on the event
+// path. Item and response snapshots can repeat the same complete arguments.
+func (o *ResponseOutbound) reconcileFunctionCall(events []model.StreamEvent, index int, item ResponsesItem) ([]model.StreamEvent, error) {
+	index = o.functionOutputIndex(index, item.ID, item.CallID)
+	prev := o.outputItems[index]
+	item.ID = firstNonEmpty(item.ID, prev.ID)
+	item.CallID = firstNonEmpty(item.CallID, prev.CallID)
+	item.Name = firstNonEmpty(item.Name, prev.Name)
+	item.Namespace = firstNonEmpty(item.Namespace, prev.Namespace)
+	missing := ""
+	switch {
+	case item.Arguments == "":
+		item.Arguments = prev.Arguments
+	case strings.HasPrefix(item.Arguments, prev.Arguments):
+		missing = strings.TrimPrefix(item.Arguments, prev.Arguments)
+	case !equalFunctionArguments(prev.Arguments, item.Arguments):
+		return nil, fmt.Errorf("function call arguments mismatch for call_id %q", item.CallID)
+	}
+	o.outputItems[index] = item
+	tool := model.ToolCall{Index: o.toolCallIndexFor(index)}
+	if prev.Type != "function_call" || prev.CallID == "" && item.CallID != "" {
+		tool.ID, tool.Type = item.CallID, "function"
+	}
+	if item.Name != prev.Name {
+		tool.Function.Name = item.Name
+	}
+	if item.Namespace != prev.Namespace || tool.Function.Name != "" {
+		tool.Function.Namespace = item.Namespace
+	}
+	if tool.Type != "" || tool.Function.Name != "" || tool.Function.Namespace != "" {
+		events = append(events, model.StreamEvent{Kind: model.StreamEventKindToolCallStart, ID: o.streamID, Model: o.streamModel, ToolCall: &tool})
+	}
+	if missing != "" {
+		events = append(events, model.StreamEvent{Kind: model.StreamEventKindToolCallDelta, ID: o.streamID, Model: o.streamModel, ToolCall: &tool, Delta: &model.StreamDelta{Arguments: missing}})
+	}
+	return events, nil
+}
+
+func equalFunctionArguments(a, b string) bool {
+	decode := func(s string, v *any) bool {
+		dec := json.NewDecoder(strings.NewReader(s))
+		dec.UseNumber()
+		return dec.Decode(v) == nil && dec.Decode(new(any)) == io.EOF
+	}
+	var left, right any
+	return decode(a, &left) && decode(b, &right) && reflect.DeepEqual(left, right)
+}
+
 func (o *ResponseOutbound) mergeFunctionCallDelta(event ResponsesStreamEvent) {
 	if o == nil {
 		return
@@ -2072,6 +2147,7 @@ func (o *ResponseOutbound) mergeFunctionCallDelta(event ResponsesStreamEvent) {
 	if item.Type != "function_call" {
 		return
 	}
+	item.ID = firstNonEmpty(item.ID, valueOrEmpty(event.ItemID))
 	item.CallID = firstNonEmpty(item.CallID, event.CallID)
 	item.Name = firstNonEmpty(item.Name, event.Name)
 	item.Arguments += event.Delta

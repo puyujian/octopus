@@ -113,6 +113,9 @@ func (o *ChatOutbound) TransformRequest(ctx context.Context, request *model.Inte
 	if request == nil {
 		return nil, fmt.Errorf("request is nil")
 	}
+	if err := request.ValidateToolsFor(model.APIFormatOpenAIChatCompletion); err != nil {
+		return nil, err
+	}
 	// DeepSeek V4 exposes its reasoning stream through the provider-native
 	// `thinking` switch. Responses clients do not have an equivalent Chat
 	// field, so add the provider default only when a Responses request is

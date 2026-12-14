@@ -538,6 +538,8 @@ func runWSRelay(ctx context.Context, req *relayRequest, group *dbmodel.Group) ws
 		}
 	}
 
+	var toolErr error
+	var compatibleChannel bool
 	var lastErr error
 	var lastResult attemptResult
 	maxChannelAttempts := req.iter.Len()
@@ -583,6 +585,13 @@ func runWSRelay(ctx context.Context, req *relayRequest, group *dbmodel.Group) ws
 			req.iter.Skip(channel.ID, 0, channel.Name, "channel type not compatible with chat request")
 			continue
 		}
+
+		if err := channel.Type.ValidateTools(req.internalRequest); err != nil {
+			toolErr = err
+			req.iter.Skip(channel.ID, 0, channel.Name, err.Error())
+			continue
+		}
+		compatibleChannel = true
 
 		req.internalRequest.Model = item.ModelName
 
@@ -645,7 +654,7 @@ func runWSRelay(ctx context.Context, req *relayRequest, group *dbmodel.Group) ws
 						fallbackChannel := *configuredChannel
 						fallbackChannel.Type = fallbackType
 						fallbackAdapter := outbound.Get(fallbackType)
-						if fallbackAdapter != nil && outbound.IsChatChannelType(fallbackType) {
+						if fallbackAdapter != nil && fallbackType.ValidateTools(req.internalRequest) == nil && outbound.IsChatChannelType(fallbackType) {
 							protocolFallbackUsed = true
 							fallbackAttempt := &relayAttempt{
 								relayRequest:         req,
@@ -700,6 +709,9 @@ func runWSRelay(ctx context.Context, req *relayRequest, group *dbmodel.Group) ws
 		lastResult = result
 	}
 
+	if toolErr != nil && !compatibleChannel {
+		return wsRelayResult{Err: toolErr, PublicError: &wsPublicError{Status: http.StatusBadRequest, Code: "unsupported_tool", Message: toolErr.Error()}}
+	}
 	if publicErr, ok := classifyWSPublicError(lastErr, lastResult.StatusCode); ok {
 		return wsRelayResult{ResetConversation: publicErr.ResetConversation, Err: lastErr, PublicError: &publicErr}
 	}

@@ -27,7 +27,8 @@ type MessagesInbound struct {
 	contentIndex              int64
 	stopReason                *string
 	stopSequence              *string
-	toolCallIndices           map[int]bool // Track which tool call indices we've seen
+	activeToolIndex           int
+	pendingTools              []model.ToolCall
 	inputToken                int64
 
 	streamAggregator model.StreamAggregator
@@ -732,492 +733,10 @@ func (i *MessagesInbound) TransformResponse(ctx context.Context, response *model
 }
 
 func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.InternalLLMResponse) ([]byte, error) {
-	if stream != nil && (len(stream.WebSearchCalls) > 0 || len(i.searchCalls) > 0) {
-		return i.TransformStreamEvents(ctx, model.StreamEventsFromInternalResponse(stream))
+	if stream != nil && stream.Object != "[DONE]" {
+		i.streamAggregator.Add(stream)
 	}
-	// Handle upstream error event: forward as Anthropic SSE `event: error` and
-	// terminate the stream. Reference:
-	// https://docs.anthropic.com/en/api/messages-streaming#error-events
-	if stream != nil && stream.Error != nil {
-		errType := stream.Error.Detail.Type
-		if errType == "" {
-			errType = "api_error"
-		}
-		errPayload := StreamEvent{
-			Type: "error",
-			Error: &ErrorDetail{
-				Type:    errType,
-				Message: stream.Error.Detail.Message,
-			},
-		}
-		data, err := json.Marshal(errPayload)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal error event: %w", err)
-		}
-		i.messageStopped = true
-		return formatSSEEvent("error", data), nil
-	}
-
-	// Handle [DONE] marker
-	if stream.Object == "[DONE]" {
-		if i.hasFinished && !i.messageStopped {
-			events, err := i.finalizeStreamMessage(nil)
-			if err != nil {
-				return nil, err
-			}
-			if len(events) == 0 {
-				return nil, nil
-			}
-			return joinSSEEvents(events), nil
-		}
-		return nil, nil
-	}
-
-	// Store the chunk for aggregation
-	i.streamAggregator.Add(stream)
-
-	var events [][]byte
-
-	// Initialize message ID and model from first chunk
-	if i.messageID == "" && stream.ID != "" {
-		i.messageID = stream.ID
-	}
-	if i.modelName == "" && stream.Model != "" {
-		i.modelName = stream.Model
-	}
-
-	// Generate message_start event if this is the first chunk
-	if !i.hasStarted {
-		i.hasStarted = true
-
-		usage := &Usage{
-			InputTokens:  i.inputToken,
-			OutputTokens: 1,
-		}
-		if stream.Usage != nil {
-			usage = i.convertUsage(stream.Usage)
-		}
-
-		startEvent := StreamEvent{
-			Type: "message_start",
-			Message: &StreamMessage{
-				ID:      i.messageID,
-				Type:    "message",
-				Role:    "assistant",
-				Model:   i.modelName,
-				Content: []MessageContentBlock{},
-				Usage:   usage,
-			},
-		}
-
-		data, err := json.Marshal(startEvent)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal message_start event: %w", err)
-		}
-		events = append(events, formatSSEEvent("message_start", data))
-	}
-
-	// Process the current chunk
-	if len(stream.Choices) > 0 {
-		choice := stream.Choices[0]
-
-		if choice.Delta != nil && len(choice.Delta.ReasoningBlocks) > 0 {
-			for _, rb := range choice.Delta.ReasoningBlocks {
-				switch rb.Kind {
-				case model.ReasoningBlockKindThinking:
-					if rb.Text != "" {
-						choice.Delta.ReasoningContent = &rb.Text
-					}
-					if rb.Signature != "" {
-						choice.Delta.ReasoningSignature = &rb.Signature
-					}
-				case model.ReasoningBlockKindSignature:
-					if rb.Provider == "gemini" && rb.Signature != "" {
-						choice.Delta.ReasoningSignature = &rb.Signature
-					}
-				case model.ReasoningBlockKindRedacted:
-					if rb.Data != "" {
-						choice.Delta.RedactedThinkingBlocks = append(choice.Delta.RedactedThinkingBlocks, rb.Data)
-					}
-				}
-			}
-		}
-
-		// Handle reasoning content (thinking) delta
-		if choice.Delta != nil && choice.Delta.ReasoningContent != nil && *choice.Delta.ReasoningContent != "" {
-			// If the tool content has started before the thinking content, we need to stop it
-			if i.hasToolContentStarted {
-				i.hasToolContentStarted = false
-
-				stopEvent := StreamEvent{
-					Type:  "content_block_stop",
-					Index: &i.contentIndex,
-				}
-				data, err := json.Marshal(stopEvent)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal content_block_stop event: %w", err)
-				}
-				events = append(events, formatSSEEvent("content_block_stop", data))
-
-				i.contentIndex++
-			}
-
-			// Generate content_block_start if this is the first thinking content
-			if !i.hasThinkingContentStarted {
-				i.hasThinkingContentStarted = true
-
-				startEvent := StreamEvent{
-					Type:  "content_block_start",
-					Index: &i.contentIndex,
-					ContentBlock: &MessageContentBlock{
-						Type:      "thinking",
-						Thinking:  lo.ToPtr(""),
-						Signature: lo.ToPtr(""),
-					},
-				}
-				data, err := json.Marshal(startEvent)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal content_block_start event: %w", err)
-				}
-				events = append(events, formatSSEEvent("content_block_start", data))
-			}
-
-			// Generate content_block_delta for thinking
-			deltaEvent := StreamEvent{
-				Type:  "content_block_delta",
-				Index: &i.contentIndex,
-				Delta: &StreamDelta{
-					Type:     lo.ToPtr("thinking_delta"),
-					Thinking: choice.Delta.ReasoningContent,
-				},
-			}
-			data, err := json.Marshal(deltaEvent)
-			if err != nil {
-				return nil, fmt.Errorf("failed to marshal content_block_delta event: %w", err)
-			}
-			events = append(events, formatSSEEvent("content_block_delta", data))
-		}
-
-		// Add signature delta if signature is available
-		if choice.Delta != nil && choice.Delta.ReasoningSignature != nil && *choice.Delta.ReasoningSignature != "" {
-			if !i.hasThinkingContentStarted {
-				i.hasThinkingContentStarted = true
-				startEvent := StreamEvent{
-					Type:  "content_block_start",
-					Index: &i.contentIndex,
-					ContentBlock: &MessageContentBlock{
-						Type:      "thinking",
-						Thinking:  lo.ToPtr(""),
-						Signature: lo.ToPtr(""),
-					},
-				}
-				data, err := json.Marshal(startEvent)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal content_block_start event: %w", err)
-				}
-				events = append(events, formatSSEEvent("content_block_start", data))
-			}
-			sigEvent := StreamEvent{
-				Type:  "content_block_delta",
-				Index: &i.contentIndex,
-				Delta: &StreamDelta{
-					Type:      lo.ToPtr("signature_delta"),
-					Signature: choice.Delta.ReasoningSignature,
-				},
-			}
-			data, err := json.Marshal(sigEvent)
-			if err != nil {
-				return nil, fmt.Errorf("failed to marshal signature_delta event: %w", err)
-			}
-			events = append(events, formatSSEEvent("content_block_delta", data))
-		}
-
-		// Handle redacted thinking blocks (complete blocks, not deltas)
-		if choice.Delta != nil && len(choice.Delta.RedactedThinkingBlocks) > 0 {
-			// Close any open thinking content block first
-			if i.hasThinkingContentStarted {
-				i.hasThinkingContentStarted = false
-				stopEvent := StreamEvent{
-					Type:  "content_block_stop",
-					Index: &i.contentIndex,
-				}
-				stopData, err := json.Marshal(stopEvent)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal content_block_stop event: %w", err)
-				}
-				events = append(events, formatSSEEvent("content_block_stop", stopData))
-				i.contentIndex++
-			}
-
-			for _, rtData := range choice.Delta.RedactedThinkingBlocks {
-				startEvent := StreamEvent{
-					Type:  "content_block_start",
-					Index: &i.contentIndex,
-					ContentBlock: &MessageContentBlock{
-						Type: "redacted_thinking",
-						Data: rtData,
-					},
-				}
-				startData, err := json.Marshal(startEvent)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal content_block_start event: %w", err)
-				}
-				events = append(events, formatSSEEvent("content_block_start", startData))
-
-				stopEvent := StreamEvent{
-					Type:  "content_block_stop",
-					Index: &i.contentIndex,
-				}
-				stopData, err := json.Marshal(stopEvent)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal content_block_stop event: %w", err)
-				}
-				events = append(events, formatSSEEvent("content_block_stop", stopData))
-				i.contentIndex++
-			}
-		}
-
-		// Handle content delta
-		if choice.Delta != nil && choice.Delta.Content.Content != nil && *choice.Delta.Content.Content != "" {
-			// If the thinking content has started before the text content, we need to stop it
-			if i.hasThinkingContentStarted {
-				i.hasThinkingContentStarted = false
-
-				stopEvent := StreamEvent{
-					Type:  "content_block_stop",
-					Index: &i.contentIndex,
-				}
-				data, err := json.Marshal(stopEvent)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal content_block_stop event: %w", err)
-				}
-				events = append(events, formatSSEEvent("content_block_stop", data))
-
-				i.contentIndex++
-			}
-
-			// If the tool content has started before the content block, we need to stop it
-			if i.hasToolContentStarted {
-				i.hasToolContentStarted = false
-
-				stopEvent := StreamEvent{
-					Type:  "content_block_stop",
-					Index: &i.contentIndex,
-				}
-				data, err := json.Marshal(stopEvent)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal content_block_stop event: %w", err)
-				}
-				events = append(events, formatSSEEvent("content_block_stop", data))
-
-				i.contentIndex++
-			}
-
-			// Generate content_block_start if this is the first content
-			if !i.hasTextContentStarted {
-				i.hasTextContentStarted = true
-
-				startEvent := StreamEvent{
-					Type:  "content_block_start",
-					Index: &i.contentIndex,
-					ContentBlock: &MessageContentBlock{
-						Type: "text",
-						Text: lo.ToPtr(""),
-					},
-				}
-				data, err := json.Marshal(startEvent)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal content_block_start event: %w", err)
-				}
-				events = append(events, formatSSEEvent("content_block_start", data))
-			}
-
-			// Generate content_block_delta
-			deltaEvent := StreamEvent{
-				Type:  "content_block_delta",
-				Index: &i.contentIndex,
-				Delta: &StreamDelta{
-					Type: lo.ToPtr("text_delta"),
-					Text: choice.Delta.Content.Content,
-				},
-			}
-			data, err := json.Marshal(deltaEvent)
-			if err != nil {
-				return nil, fmt.Errorf("failed to marshal content_block_delta event: %w", err)
-			}
-			events = append(events, formatSSEEvent("content_block_delta", data))
-		}
-
-		// Handle tool calls
-		if choice.Delta != nil && len(choice.Delta.ToolCalls) > 0 {
-			// If the thinking content has started before the tool content, we need to stop it
-			if i.hasThinkingContentStarted {
-				i.hasThinkingContentStarted = false
-
-				stopEvent := StreamEvent{
-					Type:  "content_block_stop",
-					Index: &i.contentIndex,
-				}
-				data, err := json.Marshal(stopEvent)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal content_block_stop event: %w", err)
-				}
-				events = append(events, formatSSEEvent("content_block_stop", data))
-
-				i.contentIndex++
-			}
-
-			// If the text content has started before the tool content, we need to stop it
-			if i.hasTextContentStarted {
-				i.hasTextContentStarted = false
-
-				stopEvent := StreamEvent{
-					Type:  "content_block_stop",
-					Index: &i.contentIndex,
-				}
-				data, err := json.Marshal(stopEvent)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal content_block_stop event: %w", err)
-				}
-				events = append(events, formatSSEEvent("content_block_stop", data))
-
-				i.contentIndex++
-			}
-
-			// Initialize tool call index tracking if needed
-			if i.toolCallIndices == nil {
-				i.toolCallIndices = make(map[int]bool)
-			}
-
-			for _, deltaToolCall := range choice.Delta.ToolCalls {
-				toolCallIndex := deltaToolCall.Index
-
-				// Initialize tool call if it doesn't exist
-				if !i.toolCallIndices[toolCallIndex] || !i.hasToolContentStarted {
-					// 只有当此前确实已经打开过一个 tool_use 块（即将开启第二个或之后的
-					// 工具块）时才发 stop；用 toolCallIndex>0 判断不可靠，因为上游
-					// （尤其是 Responses API）把 OutputIndex 写入该字段，首个工具块
-					// 的 OutputIndex 往往已经大于 0（前面可能先出现 message/reasoning
-					// item），此时若发出 content_block_stop 会引用一个从未打开的块，
-					// 触发客户端 "Content block not found"。
-					if i.hasToolContentStarted {
-						stopEvent := StreamEvent{
-							Type:  "content_block_stop",
-							Index: &i.contentIndex,
-						}
-						data, err := json.Marshal(stopEvent)
-						if err != nil {
-							return nil, fmt.Errorf("failed to marshal content_block_stop event: %w", err)
-						}
-						events = append(events, formatSSEEvent("content_block_stop", data))
-
-						i.contentIndex++
-					}
-
-					i.toolCallIndices[toolCallIndex] = true
-					i.hasToolContentStarted = true
-
-					startBlock := &MessageContentBlock{
-						Type:  "tool_use",
-						ID:    deltaToolCall.ID,
-						Name:  &deltaToolCall.Function.Name,
-						Input: json.RawMessage("{}"),
-					}
-					if sig := strings.TrimSpace(deltaToolCall.GetGeminiExtensions().ThoughtSignature); sig != "" {
-						compat.SaveGeminiThoughtSignature(deltaToolCall.ID, deltaToolCall.Function.Name, sig)
-					}
-					startEvent := StreamEvent{
-						Type:         "content_block_start",
-						Index:        &i.contentIndex,
-						ContentBlock: startBlock,
-					}
-					data, err := json.Marshal(startEvent)
-					if err != nil {
-						return nil, fmt.Errorf("failed to marshal content_block_start event: %w", err)
-					}
-					events = append(events, formatSSEEvent("content_block_start", data))
-
-					// If the tool call has arguments, we need to generate a content_block_delta
-					if deltaToolCall.Function.Arguments != "" {
-						deltaEvent := StreamEvent{
-							Type:  "content_block_delta",
-							Index: &i.contentIndex,
-							Delta: &StreamDelta{
-								Type:        lo.ToPtr("input_json_delta"),
-								PartialJSON: &deltaToolCall.Function.Arguments,
-							},
-						}
-						data, err := json.Marshal(deltaEvent)
-						if err != nil {
-							return nil, fmt.Errorf("failed to marshal content_block_delta event: %w", err)
-						}
-						events = append(events, formatSSEEvent("content_block_delta", data))
-					}
-				} else {
-					// Generate content_block_delta for input_json_delta
-					deltaEvent := StreamEvent{
-						Type:  "content_block_delta",
-						Index: &i.contentIndex,
-						Delta: &StreamDelta{
-							Type:        lo.ToPtr("input_json_delta"),
-							PartialJSON: &deltaToolCall.Function.Arguments,
-						},
-					}
-					data, err := json.Marshal(deltaEvent)
-					if err != nil {
-						return nil, fmt.Errorf("failed to marshal content_block_delta event: %w", err)
-					}
-					events = append(events, formatSSEEvent("content_block_delta", data))
-				}
-			}
-		}
-
-		// Handle finish reason
-		if choice.FinishReason != nil && !i.hasFinished {
-			i.hasFinished = true
-
-			if i.hasOpenContentBlock() {
-				stopEvent := StreamEvent{
-					Type:  "content_block_stop",
-					Index: &i.contentIndex,
-				}
-				data, err := json.Marshal(stopEvent)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal content_block_stop event: %w", err)
-				}
-				events = append(events, formatSSEEvent("content_block_stop", data))
-				i.resetOpenContentState()
-			}
-
-			// Convert finish reason to Anthropic format
-			stopReason := model.ParseFinishReason(*choice.FinishReason).ToAnthropic()
-			if stopReason == "" {
-				stopReason = "end_turn"
-			}
-
-			// Store the stop reason, but don't generate message_delta yet
-			// We'll wait for the usage chunk to combine them
-			i.stopReason = &stopReason
-			if choice.StopSequence != nil {
-				i.stopSequence = choice.StopSequence
-			}
-		}
-	}
-
-	// Handle usage chunk after finish_reason
-	if stream.Usage != nil && i.hasFinished && !i.messageStopped {
-		finalEvents, err := i.finalizeStreamMessage(stream.Usage)
-		if err != nil {
-			return nil, err
-		}
-		events = append(events, finalEvents...)
-	}
-
-	if len(events) == 0 {
-		return nil, nil
-	}
-
-	return joinSSEEvents(events), nil
+	return i.emitStreamEvents(model.StreamEventsFromInternalResponse(stream))
 }
 
 func (i *MessagesInbound) TransformStreamEvents(ctx context.Context, events []model.StreamEvent) ([]byte, error) {
@@ -1228,6 +747,10 @@ func (i *MessagesInbound) TransformStreamEvents(ctx context.Context, events []mo
 		i.streamAggregator.Add(stream)
 	}
 
+	return i.emitStreamEvents(events)
+}
+
+func (i *MessagesInbound) emitStreamEvents(events []model.StreamEvent) ([]byte, error) {
 	var firstUsage *model.Usage
 	for _, event := range events {
 		if event.Usage != nil {
@@ -1275,7 +798,7 @@ func (i *MessagesInbound) TransformStreamEvents(ctx context.Context, events []mo
 		out = append(out, formatSSEEvent("message_start", data))
 		return nil
 	}
-	closeOpenBlock := func() error {
+	stopBlock := func() error {
 		if !i.hasOpenContentBlock() {
 			return nil
 		}
@@ -1287,6 +810,51 @@ func (i *MessagesInbound) TransformStreamEvents(ctx context.Context, events []mo
 		out = append(out, formatSSEEvent("content_block_stop", data))
 		i.resetOpenContentState()
 		i.contentIndex++
+		return nil
+	}
+	startTool := func(toolCall model.ToolCall) error {
+		i.activeToolIndex = toolCall.Index
+		i.hasToolContentStarted = true
+		startBlock := &MessageContentBlock{Type: "tool_use", ID: toolCall.ID, Name: &toolCall.Function.Name, Input: json.RawMessage("{}")}
+		if sig := strings.TrimSpace(toolCall.GetGeminiExtensions().ThoughtSignature); sig != "" {
+			compat.SaveGeminiThoughtSignature(toolCall.ID, toolCall.Function.Name, sig)
+		}
+		startEvent := StreamEvent{Type: "content_block_start", Index: &i.contentIndex, ContentBlock: startBlock}
+		data, err := json.Marshal(startEvent)
+		if err != nil {
+			return fmt.Errorf("failed to marshal content_block_start event: %w", err)
+		}
+		out = append(out, formatSSEEvent("content_block_start", data))
+		return nil
+	}
+	emitArguments := func(arguments string) error {
+		if arguments == "" {
+			return nil
+		}
+		delta := StreamDelta{Type: lo.ToPtr("input_json_delta"), PartialJSON: &arguments}
+		data, err := json.Marshal(StreamEvent{Type: "content_block_delta", Index: &i.contentIndex, Delta: &delta})
+		if err != nil {
+			return fmt.Errorf("failed to marshal input_json_delta event: %w", err)
+		}
+		out = append(out, formatSSEEvent("content_block_delta", data))
+		return nil
+	}
+	closeOpenBlock := func() error {
+		if err := stopBlock(); err != nil {
+			return err
+		}
+		for _, tool := range i.pendingTools {
+			if err := startTool(tool); err != nil {
+				return err
+			}
+			if err := emitArguments(tool.Function.Arguments); err != nil {
+				return err
+			}
+			if err := stopBlock(); err != nil {
+				return err
+			}
+		}
+		i.pendingTools = nil
 		return nil
 	}
 	startText := func() error {
@@ -1314,30 +882,6 @@ func (i *MessagesInbound) TransformStreamEvents(ctx context.Context, events []mo
 		}
 		i.hasThinkingContentStarted = true
 		startEvent := StreamEvent{Type: "content_block_start", Index: &i.contentIndex, ContentBlock: &MessageContentBlock{Type: "thinking", Thinking: lo.ToPtr(""), Signature: lo.ToPtr("")}}
-		data, err := json.Marshal(startEvent)
-		if err != nil {
-			return fmt.Errorf("failed to marshal content_block_start event: %w", err)
-		}
-		out = append(out, formatSSEEvent("content_block_start", data))
-		return nil
-	}
-	startTool := func(toolCall model.ToolCall) error {
-		if i.toolCallIndices == nil {
-			i.toolCallIndices = make(map[int]bool)
-		}
-		if i.toolCallIndices[toolCall.Index] && i.hasToolContentStarted {
-			return nil
-		}
-		if err := closeOpenBlock(); err != nil {
-			return err
-		}
-		i.toolCallIndices[toolCall.Index] = true
-		i.hasToolContentStarted = true
-		startBlock := &MessageContentBlock{Type: "tool_use", ID: toolCall.ID, Name: &toolCall.Function.Name, Input: json.RawMessage("{}")}
-		if sig := strings.TrimSpace(toolCall.GetGeminiExtensions().ThoughtSignature); sig != "" {
-			compat.SaveGeminiThoughtSignature(toolCall.ID, toolCall.Function.Name, sig)
-		}
-		startEvent := StreamEvent{Type: "content_block_start", Index: &i.contentIndex, ContentBlock: startBlock}
 		data, err := json.Marshal(startEvent)
 		if err != nil {
 			return fmt.Errorf("failed to marshal content_block_start event: %w", err)
@@ -1467,38 +1011,38 @@ func (i *MessagesInbound) TransformStreamEvents(ctx context.Context, events []mo
 			}
 			out = append(out, formatSSEEvent("content_block_stop", stopData))
 			i.contentIndex++
-		case model.StreamEventKindToolCallStart:
-			if err := ensureStarted(event); err != nil {
-				return nil, err
-			}
-			if event.ToolCall != nil {
-				if err := startTool(*event.ToolCall); err != nil {
-					return nil, err
-				}
-			}
-		case model.StreamEventKindToolCallDelta:
-			if err := ensureStarted(event); err != nil {
-				return nil, err
-			}
+		case model.StreamEventKindToolCallStart, model.StreamEventKindToolCallDelta:
 			if event.ToolCall == nil {
 				continue
 			}
-			if err := startTool(*event.ToolCall); err != nil {
+			if err := ensureStarted(event); err != nil {
 				return nil, err
 			}
-			arguments := event.ToolCall.Function.Arguments
-			if event.Delta != nil && event.Delta.Arguments != "" {
-				arguments = event.Delta.Arguments
+			tool := *event.ToolCall
+			if event.Kind == model.StreamEventKindToolCallStart {
+				tool.Function.Arguments = ""
+			} else if event.Delta != nil && event.Delta.Arguments != "" {
+				tool.Function.Arguments = event.Delta.Arguments
 			}
-			if arguments == "" {
+			// Anthropic blocks are contiguous. Stream the first call immediately
+			// and collect interleaved calls by index, in first-seen order.
+			// Responses can defer the name until function_call_arguments.done.
+			if (i.hasToolContentStarted && tool.Index != i.activeToolIndex) ||
+				(!i.hasToolContentStarted && (len(i.pendingTools) > 0 || tool.Function.Name == "" || tool.ID == "")) {
+				i.pendingTools = model.MergeToolCallDelta(i.pendingTools, tool)
 				continue
 			}
-			deltaEvent := StreamEvent{Type: "content_block_delta", Index: &i.contentIndex, Delta: &StreamDelta{Type: lo.ToPtr("input_json_delta"), PartialJSON: &arguments}}
-			data, err := json.Marshal(deltaEvent)
-			if err != nil {
-				return nil, fmt.Errorf("failed to marshal content_block_delta event: %w", err)
+			if !i.hasToolContentStarted {
+				if err := stopBlock(); err != nil {
+					return nil, err
+				}
+				if err := startTool(tool); err != nil {
+					return nil, err
+				}
 			}
-			out = append(out, formatSSEEvent("content_block_delta", data))
+			if err := emitArguments(tool.Function.Arguments); err != nil {
+				return nil, err
+			}
 		case model.StreamEventKindToolCallStop, model.StreamEventKindContentBlockStop:
 			if err := closeOpenBlock(); err != nil {
 				return nil, err
@@ -1650,32 +1194,6 @@ func (i *MessagesInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 		return i.storedResponse, nil
 	}
 	return i.streamAggregator.BuildAndReset(), nil
-}
-
-// mergeToolCall merges a tool call delta into the existing tool calls slice
-func mergeToolCall(toolCalls []model.ToolCall, delta model.ToolCall) []model.ToolCall {
-	// Find existing tool call by index
-	for i, tc := range toolCalls {
-		if tc.Index == delta.Index {
-			// Merge the delta into existing tool call
-			if delta.ID != "" {
-				toolCalls[i].ID = delta.ID
-			}
-			if delta.Type != "" {
-				toolCalls[i].Type = delta.Type
-			}
-			if delta.Function.Name != "" {
-				toolCalls[i].Function.Name += delta.Function.Name
-			}
-			if delta.Function.Arguments != "" {
-				toolCalls[i].Function.Arguments += delta.Function.Arguments
-			}
-			return toolCalls
-		}
-	}
-
-	// New tool call, add it
-	return append(toolCalls, delta)
 }
 
 // formatSSEEvent 格式化为完整的 SSE 事件格式

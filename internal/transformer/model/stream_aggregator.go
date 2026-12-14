@@ -146,6 +146,19 @@ func MergeToolCallDelta(toolCalls []ToolCall, delta ToolCall) []ToolCall {
 			if delta.Type != "" {
 				toolCalls[i].Type = delta.Type
 			}
+			if custom := delta.ResponseCustomToolCall; custom != nil {
+				merged := *custom
+				if prev := tc.ResponseCustomToolCall; prev != nil {
+					merged.Input = prev.Input + custom.Input
+					if merged.Name == "" {
+						merged.Name = prev.Name
+					}
+					if merged.CallID == "" {
+						merged.CallID = prev.CallID
+					}
+				}
+				toolCalls[i].ResponseCustomToolCall = &merged
+			}
 			if delta.Function.Name != "" {
 				if toolCalls[i].Function.Name == "" {
 					toolCalls[i].Function.Name = delta.Function.Name

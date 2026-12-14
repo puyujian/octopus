@@ -53,7 +53,8 @@ type ResponseInbound struct {
 
 	// Tool call tracking
 	toolCalls           map[int]*model.ToolCall
-	toolCallItemStarted map[int]bool
+	openToolCalls       []int
+	terminalOutput      json.RawMessage
 	toolCallOutputIndex map[int]int
 
 	// Usage tracking
@@ -114,6 +115,9 @@ func (i *ResponseInbound) TransformResponse(ctx context.Context, response *model
 		resp.Truncation = i.truncation
 	}
 
+	if len(response.RawResponsesOutputItems) == 0 {
+		response.RawResponsesOutputItems, _ = json.Marshal(resp.Output)
+	}
 	body, err := json.Marshal(resp)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal responses api response: %w", err)
@@ -156,7 +160,7 @@ func (i *ResponseInbound) processStreamEvents(ctx context.Context, events []mode
 	// Initialize tool call tracking maps if needed
 	if i.toolCalls == nil {
 		i.toolCalls = make(map[int]*model.ToolCall)
-		i.toolCallItemStarted = make(map[int]bool)
+
 		i.toolCallOutputIndex = make(map[int]int)
 	}
 
@@ -321,6 +325,7 @@ func (i *ResponseInbound) completeStreamResponse(rawOutput json.RawMessage) []by
 	if status == "failed" {
 		resp.Error = responsesErrorForFinishReason(finishReason)
 	}
+	i.terminalOutput, _ = json.Marshal(output)
 	return i.enqueueEvent(&ResponsesStreamEvent{Type: eventType, Response: resp})
 }
 
@@ -546,63 +551,32 @@ func (i *ResponseInbound) handleToolCalls(toolCalls []model.ToolCall) [][]byte {
 	for _, tc := range toolCalls {
 		toolCallIndex := tc.Index
 
-		// Initialize tool call tracking if needed
-		if _, ok := i.toolCalls[toolCallIndex]; !ok {
+		current := i.toolCalls[toolCallIndex]
+		if current == nil {
 			events = append(events, i.closeCurrentContentPart()...)
-			events = append(events, i.closeCurrentOutputItem()...)
-
-			i.toolCalls[toolCallIndex] = &model.ToolCall{
-				Index: toolCallIndex,
-				ID:    tc.ID,
-				Type:  tc.Type,
-				Function: model.FunctionCall{
-					Name:      tc.Function.Name,
-					Arguments: "",
-				},
+			if tc.ID == "" {
+				tc.ID = generateItemID()
 			}
-
-			itemID := tc.ID
-			if itemID == "" {
-				itemID = generateItemID()
+			current = &model.ToolCall{ID: tc.ID, Index: toolCallIndex, Type: tc.Type, Function: model.FunctionCall{Name: tc.Function.Name, Namespace: tc.Function.Namespace}}
+			if custom := tc.ResponseCustomToolCall; custom != nil {
+				current.ResponseCustomToolCall = &model.ResponseCustomToolCall{CallID: tc.ID, Name: custom.Name}
 			}
-
-			item := &ResponsesItem{
-				ID:     itemID,
-				Type:   "function_call",
-				Status: lo.ToPtr("in_progress"),
-				CallID: tc.ID,
-				Name:   tc.Function.Name,
-			}
-
-			events = append(events, i.enqueueEvent(&ResponsesStreamEvent{
-				Type:        "response.output_item.added",
-				OutputIndex: lo.ToPtr(i.outputIndex),
-				Item:        item,
-			}))
-
-			i.toolCallItemStarted[toolCallIndex] = true
+			i.toolCalls[toolCallIndex] = current
+			i.openToolCalls = append(i.openToolCalls, toolCallIndex)
 			i.toolCallOutputIndex[toolCallIndex] = i.outputIndex
-			i.currentItemID = itemID
+			item := responseToolItem(current, "in_progress")
+			events = append(events, i.enqueueEvent(&ResponsesStreamEvent{Type: "response.output_item.added", OutputIndex: lo.ToPtr(i.outputIndex), Item: &item}))
 			i.outputIndex++
 		}
-
-		// Accumulate arguments
-		i.toolCalls[toolCallIndex].Function.Arguments += tc.Function.Arguments
-
-		// Emit function_call_arguments.delta
-		if tc.Function.Arguments != "" {
-			itemID := i.toolCalls[toolCallIndex].ID
-			if itemID == "" {
-				itemID = i.currentItemID
-			}
-
-			events = append(events, i.enqueueEvent(&ResponsesStreamEvent{
-				Type:         "response.function_call_arguments.delta",
-				ItemID:       &itemID,
-				OutputIndex:  lo.ToPtr(i.toolCallOutputIndex[toolCallIndex]),
-				ContentIndex: lo.ToPtr(0),
-				Delta:        tc.Function.Arguments,
-			}))
+		delta, kind := tc.Function.Arguments, "response.function_call_arguments.delta"
+		if custom := tc.ResponseCustomToolCall; custom != nil && current.ResponseCustomToolCall != nil {
+			delta, kind = custom.Input, "response.custom_tool_call_input.delta"
+			current.ResponseCustomToolCall.Input += delta
+		} else {
+			current.Function.Arguments += delta
+		}
+		if delta != "" {
+			events = append(events, i.enqueueEvent(&ResponsesStreamEvent{Type: kind, ItemID: &current.ID, OutputIndex: lo.ToPtr(i.toolCallOutputIndex[toolCallIndex]), Delta: delta}))
 		}
 	}
 
@@ -829,45 +803,31 @@ func (i *ResponseInbound) closeCurrentOutputItem() [][]byte {
 		events = append(events, i.closeReasoningItem()...)
 	}
 
-	// Close any open tool call items
-	for idx, tc := range i.toolCalls {
-		if i.toolCallItemStarted[idx] {
-			itemID := tc.ID
-			if itemID == "" {
-				itemID = i.currentItemID
-			}
-
-			// Emit function_call_arguments.done
-			toolCallOutputIdx := i.toolCallOutputIndex[idx]
-			events = append(events, i.enqueueEvent(&ResponsesStreamEvent{
-				Type:        "response.function_call_arguments.done",
-				ItemID:      &itemID,
-				OutputIndex: &toolCallOutputIdx,
-				Arguments:   tc.Function.Arguments,
-			}))
-
-			// Emit output_item.done
-			item := ResponsesItem{
-				ID:        itemID,
-				Type:      "function_call",
-				Status:    lo.ToPtr("completed"),
-				CallID:    tc.ID,
-				Name:      tc.Function.Name,
-				Arguments: tc.Function.Arguments,
-			}
-
-			events = append(events, i.enqueueEvent(&ResponsesStreamEvent{
-				Type:        "response.output_item.done",
-				OutputIndex: &toolCallOutputIdx,
-				Item:        &item,
-			}))
-
-			i.completedOutputItems = append(i.completedOutputItems, item)
-			i.toolCallItemStarted[idx] = false
+	// Parallel tool inputs can interleave. Finish them in announcement order.
+	for _, idx := range i.openToolCalls {
+		tc := i.toolCalls[idx]
+		index := i.toolCallOutputIndex[idx]
+		item := responseToolItem(tc, "completed")
+		done := ResponsesStreamEvent{Type: "response.function_call_arguments.done", ItemID: &tc.ID, OutputIndex: &index, Arguments: item.Arguments}
+		if item.Input != nil {
+			done.Type = "response.custom_tool_call_input.done"
+			done.Input = item.Input
 		}
+		events = append(events, i.enqueueEvent(&done), i.enqueueEvent(&ResponsesStreamEvent{Type: "response.output_item.done", OutputIndex: &index, Item: &item}))
+		i.completedOutputItems = append(i.completedOutputItems, item)
 	}
-
+	i.openToolCalls = nil
 	return events
+}
+
+func responseToolItem(tc *model.ToolCall, status string) ResponsesItem {
+	item := ResponsesItem{ID: tc.ID, Type: "function_call", Status: &status, CallID: tc.ID, Name: tc.Function.Name, Namespace: tc.Function.Namespace, Arguments: tc.Function.Arguments}
+	if custom := tc.ResponseCustomToolCall; custom != nil {
+		item.Type = "custom_tool_call"
+		item.Name = custom.Name
+		item.Input = lo.ToPtr(custom.Input)
+	}
+	return item
 }
 
 // finalOutputItems returns the accumulated output items for response.completed,
@@ -902,7 +862,11 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 	if i.storedResponse != nil {
 		return i.storedResponse, nil
 	}
-	return i.streamAggregator.BuildAndReset(), nil
+	response := i.streamAggregator.BuildAndReset()
+	if response != nil && len(i.terminalOutput) > 0 {
+		response.RawResponsesOutputItems = i.terminalOutput
+	}
+	return response, nil
 }
 
 // formatSSEData formats data as SSE data line
@@ -1272,6 +1236,7 @@ type ResponsesError struct {
 }
 
 type ResponsesStreamEvent struct {
+	Input          *string               `json:"input,omitempty"`
 	Type           string                `json:"type"`
 	SequenceNumber int                   `json:"sequence_number"`
 	Response       *ResponsesResponse    `json:"response,omitempty"`

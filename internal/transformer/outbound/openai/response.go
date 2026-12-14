@@ -40,8 +40,9 @@ type ResponseOutbound struct {
 
 	// inner is the axonhub Responses outbound converter used for response
 	// and stream parsing (request serialization stays local).
-	inner   transformer.Outbound
-	streams *model.AxonStreamBridge
+	inner       transformer.Outbound
+	streams     *model.AxonStreamBridge
+	customTools bool
 }
 
 // ensureAxon lazily initializes the AxonHub Responses converter with the
@@ -104,26 +105,21 @@ func (o *ResponseOutbound) TransformRequest(ctx context.Context, request *model.
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal Responses extensions: %w", err)
 	}
-	axonRequest.Body, err = model.MergeJSONFields(axonRequest.Body, overlay,
-		"background", "prompt", "conversation", "context_management", "stream_options")
+	fields := []string{"background", "prompt", "conversation", "context_management", "stream_options"}
+	if request.ToolChoice != nil && request.ToolChoice.NamedToolChoice != nil && request.ToolChoice.NamedToolChoice.Type == "custom" {
+		fields = append(fields, "tool_choice")
+	}
+	// Preserve native input items such as input_file and input_audio.
+	if len(request.OpenAIRawInputItems()) > 0 {
+		fields = append(fields, "input")
+	}
+	axonRequest.Body, err = model.MergeJSONFields(axonRequest.Body, overlay, fields...)
 	if err != nil {
 		return nil, err
 	}
 	axonRequest.Body, err = overlayResponsesSearchTools(axonRequest.Body, request.Tools)
 	if err != nil {
 		return nil, err
-	}
-	// AxonHub reconstructs the normalized Responses input from the common
-	// message model.  When the inbound request carried a raw input array,
-	// that projection can omit provider-native items (for example
-	// input_file/input_audio) or leave an empty message beside them.  The
-	// local Responses adapter has already sanitized the complete raw array;
-	// use it as the authoritative wire input in that case.
-	if len(request.OpenAIRawInputItems()) > 0 {
-		axonRequest.Body, err = model.MergeJSONFields(axonRequest.Body, overlay, "input")
-		if err != nil {
-			return nil, err
-		}
 	}
 	axonRequest.Body, err = model.MergeJSONObjects(axonRequest.Body, overlay, "reasoning")
 	if err != nil {
@@ -140,6 +136,12 @@ func (o *ResponseOutbound) TransformRequest(ctx context.Context, request *model.
 			o.streams = model.NewAxonStreamBridge(inner)
 		}
 		o.streams.SetRequest(axonRequest)
+		for _, tool := range request.Tools {
+			if tool.ResponseCustomTool != nil {
+				o.customTools = true
+				break
+			}
+		}
 	}
 	return req, nil
 }
@@ -322,6 +324,15 @@ func (o *ResponseOutbound) TransformStreamEvent(ctx context.Context, eventData [
 		return []model.StreamEvent{{Kind: model.StreamEventKindDone}}, nil
 	}
 
+	// AxonHub tracks custom inputs by item ID and reconciles the final
+	// snapshot with prior deltas, including mixed function/custom streams.
+	if o.customTools {
+		chunk, err := o.TransformStream(ctx, eventData)
+		if err != nil {
+			return nil, err
+		}
+		return model.StreamEventsFromInternalResponse(chunk), nil
+	}
 	if !o.initialized {
 		o.initialized = true
 		o.outputItems = make(map[int]ResponsesItem)

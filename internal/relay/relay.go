@@ -1070,10 +1070,6 @@ func (ra *relayAttempt) forwardViaHTTPStandard(ctx context.Context) (int, error)
 			log.Warnf("failed to create request: %v", err)
 			return 0, fmt.Errorf("failed to create request: %w", err)
 		}
-		ra.relayKit = nil
-		if !developerRoleDowngraded {
-			ra.relayKit = ra.prepareRelayKit(ctx, attemptRequest, outboundRequest)
-		}
 		semanticTransformedBody, _ := readOutboundRequestBody(outboundRequest)
 		if err := ra.applyParamOverrideWithGroup(outboundRequest, rawGroupOverride); err != nil {
 			return 0, err
@@ -1365,9 +1361,6 @@ func (ra *relayAttempt) handleStreamResponseWithSourceV2(ctx context.Context, re
 		// to the client, abort immediately so Handler can fail over cleanly.
 		if completion.isContentFiltered() && (processor == nil || !processor.PayloadWritten()) {
 			return nil, contentFilterError(model.FinishReasonContentFilter)
-		}
-		if ra.relayKit != nil && ra.relayKit.stream != nil {
-			return ra.transformRelayKitStream(ctx, data)
 		}
 		return ra.transformStreamData(ctx, string(data))
 	}
@@ -1689,9 +1682,6 @@ func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Respo
 	if err := validateUpstreamResponseBody(response); err != nil {
 		return err
 	}
-	if ra.relayKit != nil {
-		return ra.handleRelayKitResponse(ctx, response)
-	}
 	internalResponse, err := ra.decodeUpstreamResponse(ctx, response)
 	if err != nil {
 		return err
@@ -1718,13 +1708,7 @@ func (ra *relayAttempt) collectResponse() {
 	if !ra.responseCollected.CompareAndSwap(false, true) {
 		return
 	}
-	var internalResponse *model.InternalLLMResponse
-	var err error
-	if ra.relayKit != nil && ra.relayKit.stream != nil {
-		internalResponse = ra.relayKit.aggregator.BuildAndReset()
-	} else {
-		internalResponse, err = ra.inAdapter.GetInternalResponse(ra.requestContext())
-	}
+	internalResponse, err := ra.inAdapter.GetInternalResponse(ra.requestContext())
 	if err != nil {
 		log.Debugf("collectResponse: failed to get internal response: %v", err)
 		return
@@ -1732,10 +1716,6 @@ func (ra *relayAttempt) collectResponse() {
 	if internalResponse == nil {
 		log.Debugf("collectResponse: internal response is nil (stream may not be complete)")
 		return
-	}
-	if ra.relayKit != nil && ra.relayKit.responseID != "" {
-		internalResponse.ID = ra.relayKit.responseID
-		internalResponse.RawResponsesOutputItems = ra.relayKit.responseOutput
 	}
 
 	actualModel := strings.TrimSpace(internalResponse.Model)

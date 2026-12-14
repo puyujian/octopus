@@ -22,14 +22,48 @@ func (i *ChatInbound) TransformRequest(ctx context.Context, body []byte) (*model
 	// alternation enforcement, schema conversion) can tell a Chat request
 	// apart from a Responses request.
 	request.RawAPIFormat = model.APIFormatOpenAIChatCompletion
+	for j := range request.Tools {
+		tool := &request.Tools[j]
+		if tool.Type != "custom" || tool.ResponseCustomTool == nil {
+			continue
+		}
+		tool.Type = "responses_custom_tool"
+		if f := tool.ResponseCustomTool.Format; f != nil && f.Grammar != nil {
+			f.Syntax, f.Definition = f.Grammar.Syntax, f.Grammar.Definition
+			f.Grammar = nil
+		}
+	}
 	return &request, nil
+}
+
+// Chat includes both cache buckets in prompt_tokens. Keep the separate
+// Anthropic counters on the original response for logging and billing.
+func chatWireResponse(r *model.InternalLLMResponse) *model.InternalLLMResponse {
+	if r == nil || !r.Usage.HasAnthropicCacheSemantic() {
+		return r
+	}
+	wire, usage := *r, *r.Usage
+	usage.PromptTokens = usage.EffectiveInputTokens()
+	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	if usage.CacheReadInputTokens > 0 {
+		var details model.PromptTokensDetails
+		if usage.PromptTokensDetails != nil {
+			details = *usage.PromptTokensDetails
+		}
+		details.CachedTokens = usage.CacheReadInputTokens
+		usage.PromptTokensDetails = &details
+	}
+	usage.CacheReadInputTokens, usage.CacheCreationInputTokens = 0, 0
+	usage.CacheCreation5mInputTokens, usage.CacheCreation1hInputTokens = 0, 0
+	wire.Usage = &usage
+	return &wire
 }
 
 func (i *ChatInbound) TransformResponse(ctx context.Context, response *model.InternalLLMResponse) ([]byte, error) {
 	// Store the response for later retrieval
 	i.storedResponse = response
 
-	body, err := json.Marshal(response)
+	body, err := json.Marshal(chatWireResponse(response))
 	if err != nil {
 		return nil, err
 	}
@@ -43,6 +77,7 @@ func (i *ChatInbound) TransformStream(ctx context.Context, stream *model.Interna
 
 	// Store the chunk for aggregation
 	i.streamAggregator.Add(stream)
+	stream = chatWireResponse(stream)
 
 	var body []byte
 	var err error

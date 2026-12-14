@@ -196,3 +196,15 @@ func TestChatInboundTagsRawAPIFormat(t *testing.T) {
 			model.APIFormatOpenAIChatCompletion, req.RawAPIFormat)
 	}
 }
+
+func TestChatWireUsagePreservesBillingCounters(t *testing.T) {
+	usage := &model.Usage{PromptTokens: 3, CacheReadInputTokens: 7, CacheCreationInputTokens: 2, CompletionTokens: 3}
+	response := &model.InternalLLMResponse{Usage: usage}
+	chat := chatWireResponse(response).Usage
+	if chat.PromptTokens != 12 || chat.TotalTokens != 15 || chat.EffectiveInputTokens() != 12 || chat.BillableCacheReadInput() != 7 {
+		t.Fatalf("incorrect Chat usage: %+v", chat)
+	}
+	if usage.PromptTokens != 3 || usage.CacheReadInputTokens != 7 || usage.CacheCreationInputTokens != 2 || usage.EffectiveInputTokens() != 12 {
+		t.Fatalf("billing counters changed: %+v", usage)
+	}
+}

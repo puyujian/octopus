@@ -142,7 +142,6 @@ type relayAttempt struct {
 	usedKey              dbmodel.ChannelKey
 	firstTokenTimeOutSec int
 	firstTokenBudget     *firstTokenBudget
-	relayKit             *relayKitConversion
 	retryAfter           time.Duration // forward() 提取后暂存
 	agentContinuations   []dbmodel.ChannelAttempt
 }

@@ -562,18 +562,18 @@ Octopus 支持 **OpenAI Chat / OpenAI Responses / Anthropic** 三种格式互相
 - **升级**：可放心升级；**日志数据量很大（几千条以上）时，升级会做数据库迁移，可能耗时几分钟**，属正常现象。更新前建议先在「设置 → 备份」导出。
 - **后台任务**：统计持久化、模型同步、价格更新、站点同步/签到等都在后台定时执行（周期可在设置里调）。
 
-### RelayKit 自动更新
+### AxonHub 自动更新
 
-本机 ARM64 Docker Compose 部署使用 `scripts/update-relaykit.sh`。脚本读取 `QuantumNous/new-api` 的 `main` 分支上最近一次修改 `relaykit/` 的提交，测试当前 Octopus 源码，构建通过后更新容器。容器启动检查失败时恢复上一个镜像。GitHub 拉取、测试和构建日志可在更新服务的 journal 中查看。
+本机 ARM64 Docker Compose 部署使用 `scripts/update-axonhub.sh`。脚本读取 `looplj/axonhub` 默认分支（当前为 `unstable`）最近一次修改 `llm/` 的提交。已部署的提交与容器镜像均未变化时跳过构建。更新时在独立的 Go 模块文件中解析依赖，用 `GOTOOLCHAIN=auto` 选择项目所需的 Go 版本。全量测试和构建通过后切换容器，健康检查失败时恢复原二进制文件和镜像。GitHub 拉取、测试和构建日志可在更新服务的 journal 中查看。
 
-部署后用仓库内的 systemd 单元按小时运行，单元的默认安装目录为 `/www/wwwroot/octopus`。
+切换更新服务时先停用原协议组件的定时器。用仓库内的 systemd 单元按小时运行，单元的默认安装目录为 `/www/wwwroot/octopus`。
 
 ```bash
-./scripts/update-relaykit.sh --deploy
-sudo install -m 644 scripts/systemd/octopus-relaykit-update.{service,timer} /etc/systemd/system/
+./scripts/update-axonhub.sh --deploy
+sudo install -m 644 scripts/systemd/octopus-axonhub-update.{service,timer} /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now octopus-relaykit-update.timer
-sudo journalctl -u octopus-relaykit-update.service -n 50
+sudo systemctl enable --now octopus-axonhub-update.timer
+sudo journalctl -u octopus-axonhub-update.service -n 50
 ```
 
 ---

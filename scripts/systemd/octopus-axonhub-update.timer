@@ -1,5 +1,5 @@
 [Unit]
-Description=Check for Octopus RelayKit updates hourly
+Description=Check for Octopus AxonHub updates hourly
 
 [Timer]
 OnCalendar=hourly

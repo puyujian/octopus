@@ -1819,7 +1819,7 @@ type Tool struct {
 	ImageGeneration    *ImageGeneration    `json:"image_generation,omitempty"`
 	WebSearch          *WebSearch          `json:"-"`
 	Google             *GoogleTools        `json:"-"`
-	ResponseCustomTool *ResponseCustomTool `json:"-"`
+	ResponseCustomTool *ResponseCustomTool `json:"custom,omitempty"`
 
 	// CacheControl is used for provider-specific cache control (e.g., Anthropic).
 	// This field is not serialized in JSON.
@@ -1901,11 +1901,11 @@ type FunctionCall struct {
 type ToolCall struct {
 	ID string `json:"id,omitempty"`
 
-	// The type of the tool. Currently, only `function` is supported.
+	// The tool type on the originating protocol.
 	Type string `json:"type,omitempty"`
 
 	Function               FunctionCall            `json:"function"`
-	ResponseCustomToolCall *ResponseCustomToolCall `json:"-"`
+	ResponseCustomToolCall *ResponseCustomToolCall `json:"custom,omitempty"`
 
 	// Index is the index of the tool call in the list of tool calls.
 	// Cannot use omitempty, as an index of 0 would be omitted, which can break consumers.
@@ -1921,6 +1921,19 @@ type ToolCall struct {
 
 	// CacheControl is used for provider-specific cache control (e.g., Anthropic).
 	CacheControl *CacheControl `json:"-"`
+}
+
+func (tc ToolCall) MarshalJSON() ([]byte, error) {
+	if tc.ResponseCustomToolCall == nil {
+		type plain ToolCall
+		return json.Marshal(plain(tc))
+	}
+	return json.Marshal(struct {
+		ID     string                  `json:"id,omitempty"`
+		Type   string                  `json:"type"`
+		Custom *ResponseCustomToolCall `json:"custom"`
+		Index  int                     `json:"index"`
+	}{tc.ID, "custom", tc.ResponseCustomToolCall, tc.Index})
 }
 
 type ToolFunction struct {
@@ -1952,6 +1965,7 @@ type NamedToolChoice struct {
 	// variants (any / none / tool) either omit this entirely or use Name
 	// instead, so callers must nil-check before reading Function.Name.
 	Function *ToolFunction `json:"function,omitempty"`
+	Custom   *ToolFunction `json:"custom,omitempty"`
 
 	// Name carries Anthropic's top-level `name` field when Type is "tool".
 	// Also populated for OpenAI-style to mirror Function.Name so downstream
@@ -1973,6 +1987,9 @@ func (n *NamedToolChoice) ResolvedFunctionName() string {
 	}
 	if n.Name != nil && *n.Name != "" {
 		return *n.Name
+	}
+	if n.Custom != nil {
+		return n.Custom.Name
 	}
 	if n.Function != nil {
 		return n.Function.Name
@@ -2079,15 +2096,22 @@ type ResponseCustomTool struct {
 	Format      *ResponseCustomToolFormat `json:"format,omitempty"`
 }
 
-type ResponseCustomToolFormat struct {
-	Type       string `json:"type"`
-	Syntax     string `json:"syntax,omitempty"`
-	Definition string `json:"definition,omitempty"`
+type ChatGrammar struct {
+	Syntax     string `json:"syntax"`
+	Definition string `json:"definition"`
 }
 
+type ResponseCustomToolFormat struct {
+	Grammar    *ChatGrammar `json:"grammar,omitempty"`
+	Type       string       `json:"type"`
+	Syntax     string       `json:"syntax,omitempty"`
+	Definition string       `json:"definition,omitempty"`
+}
+
+// Chat carries the call ID on the enclosing tool call.
 type ResponseCustomToolCall struct {
-	CallID string `json:"call_id"`
-	Name   string `json:"name"`
+	CallID string `json:"-"`
+	Name   string `json:"name,omitempty"`
 	Input  string `json:"input"`
 }
 

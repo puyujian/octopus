@@ -394,6 +394,14 @@ func (o *MessageOutbound) transformStreamEventLocal(ctx context.Context, eventDa
 			events = append(events, model.StreamEvent{Kind: model.StreamEventKindToolCallStart, ID: o.streamID, Model: o.streamModel, Index: toolCall.Index, ToolCall: &toolCall})
 		case "text", "thinking":
 			events = append(events, model.StreamEvent{Kind: model.StreamEventKindContentBlockStart, ID: o.streamID, Model: o.streamModel, Index: idx, ContentBlock: &model.StreamContentBlock{Type: streamEvent.ContentBlock.Type}})
+			// Some providers put the initial text on the start event.
+			block := streamEvent.ContentBlock
+			if block.Type == "text" && lo.FromPtr(block.Text) != "" {
+				events = append(events, model.StreamEvent{Kind: model.StreamEventKindTextDelta, ID: o.streamID, Model: o.streamModel, Index: idx, Delta: &model.StreamDelta{Text: *block.Text}})
+			}
+			if block.Type == "thinking" && lo.FromPtr(block.Thinking) != "" {
+				events = append(events, model.StreamEvent{Kind: model.StreamEventKindThinkingDelta, ID: o.streamID, Model: o.streamModel, Index: idx, Delta: &model.StreamDelta{Thinking: *block.Thinking}})
+			}
 		case "redacted_thinking":
 			events = append(events,
 				model.StreamEvent{Kind: model.StreamEventKindContentBlockStart, ID: o.streamID, Model: o.streamModel, Index: idx, ContentBlock: &model.StreamContentBlock{Type: "redacted_thinking", Data: streamEvent.ContentBlock.Data}},

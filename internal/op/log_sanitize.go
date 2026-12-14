@@ -153,7 +153,7 @@ func (b *boundedBuf) WriteString(s string) {
 	b.overflowed = true
 }
 
-func (b *boundedBuf) WriteByte(c byte) {
+func (b *boundedBuf) appendByte(c byte) {
 	if b.overflowed {
 		return
 	}
@@ -435,7 +435,7 @@ func stripEmbeddedBinaryJSONBounded(src []byte, limit int) (cleaned []byte, over
 				}
 			}
 			stack = append(stack, jsonScanFrame{isObject: true, parentKey: parentKey})
-			out.WriteByte(c)
+			out.appendByte(c)
 			i++
 
 		case '[':
@@ -448,7 +448,7 @@ func stripEmbeddedBinaryJSONBounded(src []byte, limit int) (cleaned []byte, over
 				}
 			}
 			stack = append(stack, jsonScanFrame{isObject: false, parentKey: parentKey})
-			out.WriteByte(c)
+			out.appendByte(c)
 			i++
 
 		case '}', ']':
@@ -456,14 +456,14 @@ func stripEmbeddedBinaryJSONBounded(src []byte, limit int) (cleaned []byte, over
 				return nil, false, false, false
 			}
 			stack = stack[:len(stack)-1]
-			out.WriteByte(c)
+			out.appendByte(c)
 			i++
 
 		case ':':
 			if len(stack) > 0 && stack[len(stack)-1].isObject {
 				stack[len(stack)-1].expectValue = true
 			}
-			out.WriteByte(c)
+			out.appendByte(c)
 			i++
 
 		case ',':
@@ -471,7 +471,7 @@ func stripEmbeddedBinaryJSONBounded(src []byte, limit int) (cleaned []byte, over
 				stack[len(stack)-1].expectValue = false
 				stack[len(stack)-1].lastKey = ""
 			}
-			out.WriteByte(c)
+			out.appendByte(c)
 			i++
 
 		case '"':
@@ -524,7 +524,7 @@ func stripEmbeddedBinaryJSONBounded(src []byte, limit int) (cleaned []byte, over
 				// Non-string primitive value (number, bool, null)
 				stack[len(stack)-1].expectValue = false
 			}
-			out.WriteByte(c)
+			out.appendByte(c)
 			i++
 		}
 	}
@@ -581,7 +581,7 @@ func writeJSONValueSanitized(out *boundedBuf, src []byte, afterPos int, frame *j
 // copying or unmarshaling the full string.
 func writeJSONStringSanitizingDataURIs(out *boundedBuf, inner []byte) bool {
 	const markerLen = 8 // len(";base64,")
-	out.WriteByte('"')
+	out.appendByte('"')
 	if out.overflowed {
 		return false
 	}
@@ -650,7 +650,7 @@ func writeJSONStringSanitizingDataURIs(out *boundedBuf, inner []byte) bool {
 		pos = payloadEnd
 	}
 
-	out.WriteByte('"')
+	out.appendByte('"')
 	return changed
 }
 

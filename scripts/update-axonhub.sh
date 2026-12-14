@@ -3,13 +3,13 @@ set -euo pipefail
 
 cd -- "$(dirname -- "$0")/.."
 repo=$PWD
-module=github.com/QuantumNous/new-api/relaykit
+module=github.com/looplj/axonhub/llm
 service=octopus
 health_url=${OCTOPUS_HEALTH_URL:-http://127.0.0.1:8280}
 binary_path=build/docker/linux/arm64/octopus
-state_file=build/relaykit-deployed
+state_file=build/axonhub-deployed
 mkdir -p build "$(dirname "$binary_path")"
-exec 9>build/relaykit-update.lock
+exec 9>build/axonhub-update.lock
 flock 9
 
 curl_github_args=(
@@ -21,18 +21,18 @@ fi
 
 revision=$(
     curl "${curl_github_args[@]}" \
-        'https://api.github.com/repos/QuantumNous/new-api/commits?sha=main&path=relaykit&per_page=1' |
+        'https://api.github.com/repos/looplj/axonhub/commits?path=llm&per_page=1' |
         python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["sha"])'
 )
 current_image=$(docker inspect --format '{{.Image}}' "$service")
 if [[ ${1:-} != --deploy && -f $state_file ]] &&
     [[ $(cat "$state_file") == "$revision $current_image" ]] &&
     [[ $(docker inspect --format '{{.State.Running}}' "$service") == true ]]; then
-    printf 'RelayKit %s already deployed\n' "$revision"
+    printf 'AxonHub %s already deployed\n' "$revision"
     exit 0
 fi
 
-candidate=$(mktemp -d build/relaykit.XXXXXX)
+candidate=$(mktemp -d build/axonhub.XXXXXX)
 container_candidate=/src/$candidate
 rollback_needed=false
 switch_started=false
@@ -55,7 +55,7 @@ go_in_container() {
         -v "$repo:/src" \
         -v octopus-go-mod-cache:/go/pkg/mod \
         -v octopus-go-build-cache:/root/.cache/go-build \
-        -e CGO_ENABLED=0 -e GOOS=linux -e GOARCH=arm64 \
+        -e GOTOOLCHAIN=auto -e CGO_ENABLED=0 -e GOOS=linux -e GOARCH=arm64 \
         -w /src golang:1.26 go "$@"
 }
 
@@ -66,7 +66,7 @@ modfile="-modfile=$container_candidate/go.mod"
 go_in_container get "$modfile" "$module@$revision"
 go_in_container mod tidy "$modfile"
 version=$(go_in_container list "$modfile" -m -f '{{.Version}}' "$module")
-printf 'Testing RelayKit %s (%s)\n' "$version" "$revision"
+printf 'Testing AxonHub %s (%s)\n' "$version" "$revision"
 go_in_container test "$modfile" -mod=readonly -tags=jsoniter -count=1 ./...
 
 commit=$(git -c "safe.directory=$repo" rev-parse --short HEAD)
@@ -132,7 +132,7 @@ mv -f "$candidate/octopus" "$binary_path"
 docker compose build "$service"
 switch_started=true
 if ! docker compose up -d --no-build --force-recreate "$service" || ! health; then
-    echo "Octopus failed to start with RelayKit $version. Restoring the previous image." >&2
+    echo "Octopus failed to start with AxonHub $version. Restoring the previous image." >&2
     exit 1
 fi
 
@@ -142,5 +142,4 @@ mv -f "$candidate/go.sum" go.sum
 printf '%s %s\n' "$revision" "$(docker inspect --format '{{.Image}}' "$service")" > "$candidate/deployed"
 mv -f "$candidate/deployed" "$state_file"
 rollback_needed=false
-docker image prune -f >/dev/null 2>&1 || true
-printf 'Deployed RelayKit %s (%s)\n' "$version" "$revision"
+printf 'Deployed AxonHub %s (%s)\n' "$version" "$revision"

@@ -74,6 +74,9 @@ func ToLLMRequest(r *InternalLLMRequest) (*llm.Request, error) {
 		out.TransformerMetadata["thinking_type"] = "adaptive"
 	} else if r.ReasoningEffort == "none" {
 		out.TransformerMetadata["thinking_type"] = "disabled"
+	} else if r.ReasoningEffort != "" || r.ReasoningBudget != nil {
+		// Retain fixed thinking budgets unless the caller opted into adaptive thinking.
+		out.TransformerMetadata[axonAnthropic.TransformerMetadataKeyThinkingType] = "enabled"
 	}
 	if r.ThinkingDisplay != "" {
 		out.TransformerMetadata["thinking_display"] = r.ThinkingDisplay

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -212,14 +213,14 @@ func (b *AxonStreamBridge) Feed(ctx context.Context, data []byte) (*InternalLLMR
 		}
 		return nil, err
 	}
-	if err := waitForSequence(ctx, b.done, b.feeder.Ack(), seq, "acknowledge"); err != nil {
+	if err := waitForSequence(ctx, b.done, b.feeder.Ack(), seq, "acknowledge", false); err != nil {
 		b.Close()
 		if response := b.streamErrorResponse(); response != nil {
 			return response, nil
 		}
 		return nil, err
 	}
-	if err := waitForSequence(ctx, b.done, b.feeder.Idle(), seq, "finish"); err != nil {
+	if err := waitForSequence(ctx, b.done, b.feeder.Idle(), seq, "finish", b.shouldCloseAfterEvent(data, eventType, nil)); err != nil {
 		b.Close()
 		if response := b.streamErrorResponse(); response != nil {
 			return response, nil
@@ -314,14 +315,26 @@ func (b *AxonStreamBridge) shouldCloseAfterEvent(data []byte, eventType string, 
 	return false
 }
 
-func waitForSequence[T ~uint64](ctx context.Context, done <-chan struct{}, events <-chan T, wanted uint64, phase string) error {
+func waitForSequence(ctx context.Context, done <-chan struct{}, events <-chan uint64, wanted uint64, phase string, terminal bool) error {
 	for {
 		select {
 		case value := <-events:
-			if uint64(value) >= wanted {
+			if value >= wanted {
 				return nil
 			}
 		case <-done:
+			// A transformer can return directly after consuming a terminal event
+			// without requesting another chunk. The ack is queued before it exits.
+			if terminal {
+				return nil
+			}
+			select {
+			case value := <-events:
+				if value >= wanted {
+					return nil
+				}
+			default:
+			}
 			return fmt.Errorf("AxonHub stream stopped before %s event", phase)
 		case <-ctx.Done():
 			return ctx.Err()
@@ -447,6 +460,40 @@ func attachRawResponsesOutput(response *InternalLLMResponse, data []byte) {
 	}
 }
 
+// RestoreChatCustomCalls recovers freeform Chat input omitted by the
+// function-only Chat projection. A delta can omit both the type and ID.
+func RestoreChatCustomCalls(response *InternalLLMResponse, raw []byte) {
+	if response == nil || !bytes.Contains(raw, []byte(`"custom"`)) {
+		return
+	}
+	var wire struct {
+		Choices []Choice `json:"choices"`
+	}
+	if json.Unmarshal(raw, &wire) != nil {
+		return
+	}
+	for j, choice := range wire.Choices {
+		if j >= len(response.Choices) {
+			break
+		}
+		src, dst := choice.Message, response.Choices[j].Message
+		if choice.Delta != nil {
+			src, dst = choice.Delta, response.Choices[j].Delta
+		}
+		if src == nil || dst == nil {
+			continue
+		}
+		for k, tc := range src.ToolCalls {
+			if tc.ResponseCustomToolCall == nil || k >= len(dst.ToolCalls) {
+				continue
+			}
+			tc.ResponseCustomToolCall.CallID = tc.ID
+			tc.Type = "responses_custom_tool"
+			dst.ToolCalls[k] = tc
+		}
+	}
+}
+
 // TransformResponse drives AxonHub's non-streaming response converter. Error
 // bodies are normalized before calling AxonHub because several provider
 // transformers intentionally return a generic HTTP error for status >= 400.
@@ -489,6 +536,9 @@ func TransformResponse(ctx context.Context, inner transformer.Outbound, response
 	if converted != nil {
 		if converted.APIFormat == "" {
 			converted.APIFormat = APIFormat(inner.APIFormat())
+		}
+		if converted.APIFormat == APIFormatOpenAIChatCompletion {
+			RestoreChatCustomCalls(converted, body)
 		}
 		NormalizeResponseUsageForAPI(converted)
 		if converted.RequestType == "" {

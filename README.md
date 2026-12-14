@@ -58,7 +58,7 @@ Download the binary for your platform from [Releases](https://github.com/Hureru/
 ### 🛠️ Build from Source
 
 **Requirements:**
-- Go 1.24.4
+- Go 1.27.5
 - Node.js 18+
 - pnpm
 

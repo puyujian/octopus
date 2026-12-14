@@ -1,5 +1,5 @@
 [Unit]
-Description=Update and deploy Octopus RelayKit
+Description=Update and deploy Octopus AxonHub
 After=docker.service network-online.target
 Wants=network-online.target
 Requires=docker.service
@@ -7,4 +7,4 @@ Requires=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/www/wwwroot/octopus
-ExecStart=/www/wwwroot/octopus/scripts/update-relaykit.sh
+ExecStart=/www/wwwroot/octopus/scripts/update-axonhub.sh

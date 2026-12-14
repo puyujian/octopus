@@ -426,8 +426,13 @@ func ToLLMToolCall(tc *ToolCall) (*llm.ToolCall, error) {
 		},
 	}
 	if tc.ResponseCustomToolCall != nil {
+		out.Type = llm.ToolTypeResponsesCustomTool
+		id := tc.ResponseCustomToolCall.CallID
+		if id == "" {
+			id = tc.ID
+		}
 		out.ResponseCustomToolCall = &llm.ResponseCustomToolCall{
-			CallID: tc.ResponseCustomToolCall.CallID,
+			CallID: id,
 			Name:   tc.ResponseCustomToolCall.Name,
 			Input:  tc.ResponseCustomToolCall.Input,
 		}

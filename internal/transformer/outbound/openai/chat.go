@@ -12,6 +12,8 @@ import (
 	"github.com/looplj/axonhub/llm/auth"
 	"github.com/looplj/axonhub/llm/transformer"
 	axonOpenAI "github.com/looplj/axonhub/llm/transformer/openai"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 type ChatOutbound struct {
@@ -46,8 +48,9 @@ func (o *ChatOutbound) ensureAxon(baseURL, key string) (transformer.Outbound, er
 // Keeping this separate from the shared model prevents provider-specific fields
 // from leaking into the Chat request body.
 type ChatCompletionsTool struct {
-	Type     string         `json:"type,omitempty"`
-	Function model.Function `json:"function,omitempty"`
+	Type     string                    `json:"type,omitempty"`
+	Function model.Function            `json:"function,omitzero"`
+	Custom   *model.ResponseCustomTool `json:"custom,omitempty"`
 }
 
 // ChatCompletionsRequest is the explicit OpenAI chat/completions wire payload.
@@ -156,12 +159,26 @@ func (o *ChatOutbound) TransformRequest(ctx context.Context, request *model.Inte
 	wireRequest := *request
 	wireRequest.Messages = append([]model.Message(nil), request.Messages...)
 	wireRequest.ClearHelpFields()
-	overlay, err := json.Marshal(buildChatCompletionsRequest(&wireRequest))
+	chat := buildChatCompletionsRequest(&wireRequest)
+	fields := []string{"thinking", "prediction", "web_search_options", "audio"}
+	for _, tool := range chat.Tools {
+		if tool.Custom != nil {
+			fields = append(fields, "tools", "tool_choice", "parallel_tool_calls")
+			if choice := chat.ToolChoice; choice != nil && choice.NamedToolChoice != nil && choice.NamedToolChoice.Type == "custom" {
+				chat.ToolChoice = &model.ToolChoice{NamedToolChoice: &model.NamedToolChoice{Type: "custom", Custom: &model.ToolFunction{Name: choice.NamedToolChoice.ResolvedFunctionName()}}}
+			}
+			break
+		}
+	}
+	overlay, err := json.Marshal(chat)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal Chat Completions extensions: %w", err)
 	}
-	axonRequest.Body, err = model.MergeJSONFields(axonRequest.Body, overlay,
-		"thinking", "prediction", "web_search_options", "audio")
+	axonRequest.Body, err = model.MergeJSONFields(axonRequest.Body, overlay, fields...)
+	if err != nil {
+		return nil, err
+	}
+	axonRequest.Body, err = restoreChatCustomHistory(axonRequest.Body, wireRequest.Messages)
 	if err != nil {
 		return nil, err
 	}
@@ -308,9 +325,48 @@ func isDeepSeekV4Model(modelName string) bool {
 	return strings.Contains(name, "deepseek") && strings.Contains(name, "v4")
 }
 
+// AxonHub projects Chat calls as functions. Match the original custom
+// calls by ID so that other message fields retain the provider conversion.
+func restoreChatCustomHistory(body []byte, messages []model.Message) ([]byte, error) {
+	var custom map[string]model.ToolCall
+	for _, m := range messages {
+		for _, tc := range m.ToolCalls {
+			if tc.ResponseCustomToolCall != nil {
+				if custom == nil {
+					custom = make(map[string]model.ToolCall)
+				}
+				custom[tc.ID] = tc
+			}
+		}
+	}
+	if len(custom) == 0 {
+		return body, nil
+	}
+	for i, m := range gjson.GetBytes(body, "messages").Array() {
+		for j, c := range m.Get("tool_calls").Array() {
+			if tc, ok := custom[c.Get("id").String()]; ok {
+				var err error
+				body, err = sjson.SetBytes(body, fmt.Sprintf("messages.%d.tool_calls.%d", i, j), tc)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return body, nil
+}
+
 func convertToolsToChatCompletions(tools []model.Tool) []ChatCompletionsTool {
 	result := make([]ChatCompletionsTool, 0, len(tools))
 	for _, tool := range tools {
+		if tool.ResponseCustomTool != nil {
+			custom := *tool.ResponseCustomTool
+			if f := custom.Format; f != nil && f.Type == "grammar" {
+				custom.Format = &model.ResponseCustomToolFormat{Type: "grammar", Grammar: &model.ChatGrammar{Syntax: f.Syntax, Definition: f.Definition}}
+			}
+			result = append(result, ChatCompletionsTool{Type: "custom", Custom: &custom})
+			continue
+		}
 		if tool.Type != "function" {
 			continue
 		}
@@ -338,7 +394,11 @@ func (o *ChatOutbound) TransformStream(ctx context.Context, eventData []byte) (*
 	if o.streams == nil {
 		o.streams = model.NewAxonStreamBridge(inner)
 	}
-	return o.streams.Feed(ctx, eventData)
+	chunk, err := o.streams.Feed(ctx, eventData)
+	if err == nil {
+		model.RestoreChatCustomCalls(chunk, eventData)
+	}
+	return chunk, err
 }
 
 func (o *ChatOutbound) TransformStreamEvent(ctx context.Context, eventData []byte) ([]model.StreamEvent, error) {

@@ -2,13 +2,12 @@
 
 import { useChannelList } from '@/api/endpoints/channel';
 import { useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
 import { useTranslations } from 'next-intl';
 import { ChevronDown, TrendingUp } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger } from '@/components/animate-ui/components/animate/tabs';
 import { useHomeViewStore, type RankSortMode } from '@/components/modules/home/store';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { EASING } from '@/lib/animations/fluid-transitions';
 import { cn } from '@/lib/utils';
 
 type ChannelData = NonNullable<ReturnType<typeof useChannelList>['data']>[number];
@@ -51,6 +50,76 @@ export function Rank({ hideNames = false }: { hideNames?: boolean }) {
         ? activeChannels.slice(0, MOBILE_INITIAL_COUNT)
         : activeChannels;
 
+    const rowHeight = rankSortMode === 'count' ? 64 : 56;
+    const renderChannel = (channel: ChannelData, index: number) => {
+        const rank = index + 1;
+        const medal = getMedalEmoji(rank);
+
+        return (
+            <div
+                key={channel.raw.id}
+                className="flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-xl sm:rounded-2xl hover:bg-accent/5 transition-colors"
+            >
+                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center font-bold text-base sm:text-lg shrink-0 tabular-nums">
+                    {medal || rank}
+                </div>
+
+                <div className="flex-1 min-w-0">
+                    <p className="font-medium text-sm truncate">
+                        {hideNames ? `${t('hiddenChannel')} ${rank}` : channel.raw.name}
+                    </p>
+                    {rankSortMode === 'count' && (() => {
+                        const successCount = channel.formatted.request_success.raw;
+                        const failedCount = channel.formatted.request_failed.raw;
+                        const totalCount = successCount + failedCount;
+                        const successRate = totalCount > 0 ? (successCount / totalCount) * 100 : 0;
+
+                        return (
+                            <div className="flex items-center gap-1 text-xs text-muted-foreground mt-0.5 sm:mt-1 tabular-nums">
+                                <span>{t('successRate')}:</span>
+                                <span>{successRate.toFixed(1)}%</span>
+                            </div>
+                        );
+                    })()}
+                </div>
+
+                <div className="flex items-center gap-1 text-right shrink-0 tabular-nums">
+                    {rankSortMode === 'count' ? (
+                        <div className="flex items-center gap-1 text-sm font-medium">
+                            <span className="text-accent">
+                                {channel.formatted.request_success.formatted.value}
+                                <span className="text-xs text-muted-foreground">
+                                    {channel.formatted.request_success.formatted.unit}
+                                </span>
+                            </span>
+                            <span className="text-muted-foreground/40 font-light">/</span>
+                            <span className="text-destructive">
+                                {channel.formatted.request_failed.formatted.value}
+                                <span className="text-xs text-muted-foreground">
+                                    {channel.formatted.request_failed.formatted.unit}
+                                </span>
+                            </span>
+                        </div>
+                    ) : rankSortMode === 'tokens' ? (
+                        <span className="font-semibold text-sm sm:text-base">
+                            {channel.formatted.total_token.formatted.value}
+                            <span className="text-xs text-muted-foreground">
+                                {channel.formatted.total_token.formatted.unit}
+                            </span>
+                        </span>
+                    ) : (
+                        <span className="font-semibold text-sm sm:text-base">
+                            {channel.formatted.total_cost.formatted.value}
+                            <span className="text-xs text-muted-foreground">
+                                {channel.formatted.total_cost.formatted.unit}
+                            </span>
+                        </span>
+                    )}
+                </div>
+            </div>
+        );
+    };
+
     return (
         <div className="rounded-2xl sm:rounded-3xl bg-card text-card-foreground border-border border shadow-sm p-4">
             <Tabs value={rankSortMode} onValueChange={(value) => setRankSortMode(value as RankSortMode)}>
@@ -71,82 +140,24 @@ export function Rank({ hideNames = false }: { hideNames?: boolean }) {
                         </div>
                     ) : (
                         <>
-                            <motion.div
-                                key={rankSortMode}
-                                initial={{ opacity: 0, y: 6 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ duration: 0.2, ease: EASING.easeOutExpo }}
-                                className="space-y-1.5 sm:space-y-3 md:max-h-[300px] md:overflow-y-auto"
-                            >
-                                {displayChannels.map((channel, index) => {
-                                    const rank = index + 1;
-                                    const medal = getMedalEmoji(rank);
-
-                                    return (
-                                        <div
-                                            key={channel.raw.id}
-                                            className="flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-xl sm:rounded-2xl hover:bg-accent/5 transition-colors"
-                                        >
-                                            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center font-bold text-base sm:text-lg shrink-0 tabular-nums">
-                                                {medal || rank}
-                                            </div>
-
-                                            <div className="flex-1 min-w-0">
-                                                <p className="font-medium text-sm truncate">
-                                                    {hideNames ? `${t('hiddenChannel')} ${rank}` : channel.raw.name}
-                                                </p>
-                                                {rankSortMode === 'count' && (() => {
-                                                    const successCount = channel.formatted.request_success.raw;
-                                                    const failedCount = channel.formatted.request_failed.raw;
-                                                    const totalCount = successCount + failedCount;
-                                                    const successRate = totalCount > 0 ? (successCount / totalCount) * 100 : 0;
-
-                                                    return (
-                                                        <div className="flex items-center gap-1 text-xs text-muted-foreground mt-0.5 sm:mt-1 tabular-nums">
-                                                            <span>{t('successRate')}:</span>
-                                                            <span>{successRate.toFixed(1)}%</span>
-                                                        </div>
-                                                    );
-                                                })()}
-                                            </div>
-
-                                            <div className="flex items-center gap-1 text-right shrink-0 tabular-nums">
-                                                {rankSortMode === 'count' ? (
-                                                    <div className="flex items-center gap-1 text-sm font-medium">
-                                                        <span className="text-accent">
-                                                            {channel.formatted.request_success.formatted.value}
-                                                            <span className="text-xs text-muted-foreground">
-                                                                {channel.formatted.request_success.formatted.unit}
-                                                            </span>
-                                                        </span>
-                                                        <span className="text-muted-foreground/40 font-light">/</span>
-                                                        <span className="text-destructive">
-                                                            {channel.formatted.request_failed.formatted.value}
-                                                            <span className="text-xs text-muted-foreground">
-                                                                {channel.formatted.request_failed.formatted.unit}
-                                                            </span>
-                                                        </span>
-                                                    </div>
-                                                ) : rankSortMode === 'tokens' ? (
-                                                    <span className="font-semibold text-sm sm:text-base">
-                                                        {channel.formatted.total_token.formatted.value}
-                                                        <span className="text-xs text-muted-foreground">
-                                                            {channel.formatted.total_token.formatted.unit}
-                                                        </span>
-                                                    </span>
-                                                ) : (
-                                                    <span className="font-semibold text-sm sm:text-base">
-                                                        {channel.formatted.total_cost.formatted.value}
-                                                        <span className="text-xs text-muted-foreground">
-                                                            {channel.formatted.total_cost.formatted.unit}
-                                                        </span>
-                                                    </span>
-                                                )}
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </motion.div>
+                            {isMobile ? (
+                                <div className="space-y-1.5 sm:space-y-3">
+                                    {displayChannels.map(renderChannel)}
+                                </div>
+                            ) : (
+                                <div style={{ height: Math.min(300, displayChannels.length * (rowHeight + 12) - 12) }}>
+                                    <VirtualizedGrid
+                                        key={rankSortMode}
+                                        items={displayChannels}
+                                        columns={{ default: 1 }}
+                                        estimateItemHeight={rowHeight}
+                                        gap={12}
+                                        scrollClassName=""
+                                        getItemKey={(channel) => channel.raw.id}
+                                        renderItem={renderChannel}
+                                    />
+                                </div>
+                            )}
                             {hasMoreOnMobile && (
                                 <button
                                     type="button"

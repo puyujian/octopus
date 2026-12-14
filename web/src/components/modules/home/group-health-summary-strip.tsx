@@ -5,14 +5,12 @@ import { Activity, CheckCircle2, ChevronRight, LoaderCircle, Play, XCircle } fro
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { useGroupHealthEnabled } from '@/api/endpoints/setting';
 import { useGroupHealthList, useRunAllGroupHealth } from '@/api/endpoints/group-health';
 import { GroupHealthOverview } from './group-health-overview';
 
 export function GroupHealthSummaryStrip() {
     const t = useTranslations('home.groupHealth');
-    const { enabled } = useGroupHealthEnabled();
-    const { data: views = [] } = useGroupHealthList();
+    const { data: views = [], isEnabled: enabled } = useGroupHealthList();
     const runAllGroupHealth = useRunAllGroupHealth();
     const [open, setOpen] = useState(false);
 

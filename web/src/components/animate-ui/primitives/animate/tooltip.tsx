@@ -28,10 +28,13 @@ import { useIsCoarseOrSmallScreen } from '@/hooks/use-mobile';
 type Side = 'top' | 'bottom' | 'left' | 'right';
 type Align = 'start' | 'center' | 'end';
 
-type TooltipData = {
+type TooltipContentData = {
   contentProps: HTMLMotionProps<'div'>;
   contentAsChild: boolean;
-  rect: DOMRect;
+};
+
+type TooltipData = TooltipContentData & {
+  setOpen: (open: boolean) => void;
   side: Side;
   sideOffset: number;
   align: Align;
@@ -44,7 +47,6 @@ type GlobalTooltipContextType = {
   showTooltip: (data: TooltipData) => void;
   hideTooltip: () => void;
   hideImmediate: () => void;
-  currentTooltip: TooltipData | null;
   transition: Transition;
   globalId: string;
   setReferenceEl: (el: HTMLElement | null) => void;
@@ -55,10 +57,7 @@ const [GlobalTooltipProvider, useGlobalTooltip] =
   getStrictContext<GlobalTooltipContextType>('GlobalTooltipProvider');
 
 type TooltipContextType = {
-  props: HTMLMotionProps<'div'>;
-  setProps: React.Dispatch<React.SetStateAction<HTMLMotionProps<'div'>>>;
-  asChild: boolean;
-  setAsChild: React.Dispatch<React.SetStateAction<boolean>>;
+  contentRef: React.RefObject<TooltipContentData | null>;
   side: Side;
   sideOffset: number;
   align: Align;
@@ -109,45 +108,49 @@ function TooltipProvider({
 }: TooltipProviderProps) {
   const disabled = useIsCoarseOrSmallScreen();
   const globalId = React.useId();
-  const [currentTooltip, setCurrentTooltip] =
+  const [currentTooltip, setOverlay] =
     React.useState<TooltipData | null>(null);
   const currentTooltipRef = React.useRef<TooltipData | null>(null);
   const timeoutRef = React.useRef<number | null>(null);
   const lastCloseTimeRef = React.useRef<number>(0);
   const referenceElRef = React.useRef<HTMLElement | null>(null);
 
-  React.useEffect(() => {
-    currentTooltipRef.current = currentTooltip;
-  }, [currentTooltip]);
+  // 只更新浮层和切换前后的触发器，避免鼠标经过时刷新整页提示。
+  const setCurrentTooltip = React.useCallback((data: TooltipData | null) => {
+    const previous = currentTooltipRef.current;
+    if (previous?.id !== data?.id) {
+      previous?.setOpen(false);
+      data?.setOpen(true);
+    }
+    currentTooltipRef.current = data;
+    setOverlay(data);
+  }, []);
 
   const showTooltip = React.useCallback(
     (data: TooltipData) => {
       if (disabled) return;
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
       if (currentTooltipRef.current !== null) {
-        currentTooltipRef.current = data;
         setCurrentTooltip(data);
         return;
       }
       const now = Date.now();
       const delay = now - lastCloseTimeRef.current < closeDelay ? 0 : openDelay;
       timeoutRef.current = window.setTimeout(() => {
-        currentTooltipRef.current = data;
         setCurrentTooltip(data);
       }, delay);
     },
-    [disabled, openDelay, closeDelay],
+    [disabled, openDelay, closeDelay, setCurrentTooltip],
   );
 
   const hideTooltip = React.useCallback(() => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     if (currentTooltipRef.current === null) return;
     timeoutRef.current = window.setTimeout(() => {
-      currentTooltipRef.current = null;
       setCurrentTooltip(null);
       lastCloseTimeRef.current = Date.now();
     }, closeDelay);
-  }, [closeDelay]);
+  }, [closeDelay, setCurrentTooltip]);
 
   const hideImmediate = React.useCallback(() => {
     if (timeoutRef.current) {
@@ -155,10 +158,9 @@ function TooltipProvider({
       timeoutRef.current = null;
     }
     if (currentTooltipRef.current === null) return;
-    currentTooltipRef.current = null;
     setCurrentTooltip(null);
     lastCloseTimeRef.current = Date.now();
-  }, []);
+  }, [setCurrentTooltip]);
 
   const setReferenceEl = React.useCallback((el: HTMLElement | null) => {
     referenceElRef.current = el;
@@ -171,7 +173,6 @@ function TooltipProvider({
         timeoutRef.current = null;
       }
       if (currentTooltipRef.current !== null) {
-        currentTooltipRef.current = null;
         queueMicrotask(() => setCurrentTooltip(null));
       }
       return;
@@ -188,7 +189,7 @@ function TooltipProvider({
       window.removeEventListener('scroll', hideImmediate, true);
       window.removeEventListener('resize', hideImmediate, true);
     };
-  }, [disabled, hideImmediate]);
+  }, [disabled, hideImmediate, setCurrentTooltip]);
 
   const resolvedGlobalId = id ?? globalId;
 
@@ -198,7 +199,6 @@ function TooltipProvider({
       showTooltip,
       hideTooltip,
       hideImmediate,
-      currentTooltip: disabled ? null : currentTooltip,
       transition,
       globalId: resolvedGlobalId,
       setReferenceEl,
@@ -209,7 +209,6 @@ function TooltipProvider({
       showTooltip,
       hideTooltip,
       hideImmediate,
-      currentTooltip,
       transition,
       resolvedGlobalId,
       setReferenceEl,
@@ -222,7 +221,7 @@ function TooltipProvider({
       {children}
       {!disabled && (
         <LayoutGroup>
-          <TooltipOverlay />
+          <TooltipOverlay currentTooltip={currentTooltip} />
         </LayoutGroup>
       )}
     </GlobalTooltipProvider>
@@ -289,8 +288,8 @@ function TooltipPortal(props: TooltipPortalProps) {
   return <FloatingPortal {...props} />;
 }
 
-function TooltipOverlay() {
-  const { currentTooltip, transition, globalId, referenceElRef } =
+function TooltipOverlay({ currentTooltip }: { currentTooltip: TooltipData | null }) {
+  const { transition, globalId, referenceElRef } =
     useGlobalTooltip();
 
   const [rendered, setRendered] = React.useState<{
@@ -426,22 +425,18 @@ function Tooltip({
   alignOffset = 0,
 }: TooltipProps) {
   const id = React.useId();
-  const [props, setProps] = React.useState<HTMLMotionProps<'div'>>({});
-  const [asChild, setAsChild] = React.useState(false);
+  const contentRef = React.useRef<TooltipContentData | null>(null);
 
   const contextValue = React.useMemo<TooltipContextType>(
     () => ({
-      props,
-      setProps,
-      asChild,
-      setAsChild,
+      contentRef,
       side,
       sideOffset,
       align,
       alignOffset,
       id,
     }),
-    [props, asChild, side, sideOffset, align, alignOffset, id],
+    [side, sideOffset, align, alignOffset, id],
   );
 
   return (
@@ -453,46 +448,12 @@ function Tooltip({
 
 type TooltipContentProps = WithAsChild<HTMLMotionProps<'div'>>;
 
-function shallowEqualProps(
-  a?: HTMLMotionProps<'div'>,
-  b?: HTMLMotionProps<'div'>,
-) {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  if (keysA.length !== keysB.length) return false;
-  for (const k of keysA) {
-    // @ts-expect-error index
-    if (a[k] !== b[k]) return false;
-  }
-  return true;
-}
-
 function TooltipContent({ asChild = false, ...props }: TooltipContentProps) {
-  const { disabled } = useGlobalTooltip();
-  const { setProps, setAsChild } = useTooltip();
-  const lastPropsRef = React.useRef<HTMLMotionProps<'div'> | undefined>(
-    undefined,
-  );
-  const lastAsChildRef = React.useRef<boolean | undefined>(undefined);
-
-  React.useEffect(() => {
-    // 移动端禁用 Tooltip 时不写 state，消除卡片列表挂载期的级联二次渲染风暴
-    if (disabled) return;
-    if (!shallowEqualProps(lastPropsRef.current, props)) {
-      lastPropsRef.current = props;
-      setProps(props);
-    }
-  }, [disabled, props, setProps]);
-
-  React.useEffect(() => {
-    if (disabled) return;
-    if (lastAsChildRef.current !== asChild) {
-      lastAsChildRef.current = asChild;
-      setAsChild(asChild);
-    }
-  }, [disabled, asChild, setAsChild]);
+  const { contentRef } = useTooltip();
+  React.useLayoutEffect(() => {
+    contentRef.current = { contentProps: props, contentAsChild: asChild };
+    return () => { contentRef.current = null; };
+  }, [contentRef, props, asChild]);
 
   return null;
 }
@@ -513,8 +474,7 @@ function TooltipTrigger({
   ...props
 }: TooltipTriggerProps) {
   const {
-    props: contentProps,
-    asChild: contentAsChild,
+    contentRef,
     side,
     sideOffset,
     align,
@@ -526,23 +486,21 @@ function TooltipTrigger({
     showTooltip,
     hideTooltip,
     hideImmediate,
-    currentTooltip,
     setReferenceEl,
   } = useGlobalTooltip();
 
+  const [open, setOpen] = React.useState(false);
   const triggerRef = React.useRef<HTMLDivElement>(null);
   React.useImperativeHandle(ref, () => triggerRef.current as HTMLDivElement);
 
   const suppressNextFocusRef = React.useRef(false);
 
   const handleOpen = React.useCallback(() => {
-    if (disabled || !triggerRef.current) return;
+    if (disabled || !triggerRef.current || !contentRef.current) return;
     setReferenceEl(triggerRef.current);
-    const rect = triggerRef.current.getBoundingClientRect();
     showTooltip({
-      contentProps,
-      contentAsChild,
-      rect,
+      ...contentRef.current,
+      setOpen,
       side,
       sideOffset,
       align,
@@ -553,8 +511,7 @@ function TooltipTrigger({
     disabled,
     showTooltip,
     setReferenceEl,
-    contentProps,
-    contentAsChild,
+    contentRef,
     side,
     sideOffset,
     align,
@@ -566,7 +523,7 @@ function TooltipTrigger({
     (e: React.PointerEvent<HTMLDivElement>) => {
       onPointerDown?.(e);
       if (disabled) return;
-      if (currentTooltip?.id === id) {
+      if (open) {
         suppressNextFocusRef.current = true;
         hideImmediate();
         Promise.resolve().then(() => {
@@ -574,7 +531,7 @@ function TooltipTrigger({
         });
       }
     },
-    [disabled, onPointerDown, currentTooltip?.id, id, hideImmediate],
+    [disabled, onPointerDown, open, hideImmediate],
   );
 
   const handleMouseEnter = React.useCallback(
@@ -639,7 +596,7 @@ function TooltipTrigger({
       data-slot="tooltip-trigger"
       data-side={side}
       data-align={align}
-      data-state={currentTooltip?.id === id ? 'open' : 'closed'}
+      data-state={open ? 'open' : 'closed'}
       {...props}
     />
   );

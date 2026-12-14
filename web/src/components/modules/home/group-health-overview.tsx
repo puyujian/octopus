@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { Activity, CheckCircle2, ChevronDown, Clock3, FolderTree, LoaderCircle, Play, Siren, XCircle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { type Group, useGroupList } from '@/api/endpoints/group';
 import { useGroupHealthList, useRunAllGroupHealth, useRunGroupHealth, type GroupHealthGroupView } from '@/api/endpoints/group-health';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -47,10 +48,12 @@ function summarize(view: GroupHealthGroupView) {
 }
 
 function GroupHealthCard({
+    group,
     view,
     onRun,
     isRunningMutation,
 }: {
+    group?: Group;
     view: GroupHealthGroupView;
     onRun: (groupId: number, probeMode?: 'full') => void;
     isRunningMutation: boolean;
@@ -58,7 +61,7 @@ function GroupHealthCard({
     const t = useTranslations('group.health');
     const [expanded, setExpanded] = useState(false);
     const { successCount } = summarize(view);
-    const ordering = useGroupHealthReorder(view, isRunningMutation);
+    const ordering = useGroupHealthReorder(group, view, isRunningMutation);
     const { attempts } = ordering;
     const latest = view.latest;
     return (
@@ -152,6 +155,8 @@ export function GroupHealthOverview() {
     const tHome = useTranslations('home.groupHealth');
     const t = useTranslations('group.health');
     const { data: views = [] } = useGroupHealthList();
+    const { data: groups } = useGroupList();
+    const groupById = useMemo(() => new Map(groups?.map((group) => [group.id, group])), [groups]);
     const runGroupHealth = useRunGroupHealth();
     const runAllGroupHealth = useRunAllGroupHealth();
 
@@ -207,6 +212,7 @@ export function GroupHealthOverview() {
                     {views.map((view) => (
                         <GroupHealthCard
                             key={view.group_id}
+                            group={groupById.get(view.group_id)}
                             view={view}
                             onRun={(groupId, probeMode) => runGroupHealth.mutate({ groupId, probeMode })}
                             isRunningMutation={runGroupHealth.isPending && runGroupHealth.variables?.groupId === view.group_id}

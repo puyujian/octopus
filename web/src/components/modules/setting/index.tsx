@@ -15,7 +15,7 @@ export function Setting() {
     return (
         <div className="h-full min-h-0 overflow-hidden rounded-t-2xl sm:rounded-t-3xl">
             <div className="h-full overflow-y-auto overscroll-y-contain touch-pan-y [-webkit-overflow-scrolling:touch]">
-                <PageWrapper childLayout={false} className="flex flex-col gap-3.5 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:block md:columns-2 md:gap-4 md:pb-4 *:min-w-0 md:*:mb-4 md:*:break-inside-avoid">
+                <PageWrapper animateChildren={false} className="flex flex-col gap-3.5 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:block md:columns-2 md:gap-4 md:pb-4 *:min-w-0 md:*:mb-4 md:*:break-inside-avoid">
                     <SettingAPIKey key="setting-apikey" />
                     <SettingInfo key="setting-info" />
                     <SettingAppearance key="setting-appearance" />

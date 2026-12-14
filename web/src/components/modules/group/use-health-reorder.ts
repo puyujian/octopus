@@ -3,14 +3,12 @@
 import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
-import { useGroupList, useUpdateGroup } from '@/api/endpoints/group';
+import { type Group, useUpdateGroup } from '@/api/endpoints/group';
 import type { GroupHealthGroupView } from '@/api/endpoints/group-health';
 
-export function useGroupHealthReorder(view?: GroupHealthGroupView, disabled = false) {
+export function useGroupHealthReorder(group: Group | undefined, view?: GroupHealthGroupView, disabled = false) {
     const t = useTranslations('group.health');
-    const { data: groups = [] } = useGroupList();
     const updateGroup = useUpdateGroup();
-    const group = groups.find((item) => item.id === view?.group_id);
 
     const { attempts, updates, hasSpeedResults, itemCount } = useMemo(() => {
         const items = (group?.items ?? []).filter((item) => item.id != null);

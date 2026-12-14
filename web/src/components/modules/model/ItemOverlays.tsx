@@ -43,14 +43,12 @@ function getReadableBrandButtonStyle(brandColor: string): CSSProperties | undefi
 }
 
 type ModelDeleteOverlayProps = {
-    layoutId?: string;
     isPending: boolean;
     onCancel: () => void;
     onConfirm: () => void;
 };
 
 export function ModelDeleteOverlay({
-    layoutId,
     isPending,
     onCancel,
     onConfirm,
@@ -58,12 +56,11 @@ export function ModelDeleteOverlay({
     const t = useTranslations('model.overlay');
     return (
         <motion.div
-            layoutId={layoutId}
-            initial={layoutId ? undefined : { opacity: 0 }}
+            initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={layoutId ? undefined : { opacity: 0 }}
+            exit={{ opacity: 0 }}
             className="absolute inset-0 z-10 flex items-center justify-center gap-3 bg-destructive p-4 rounded-2xl"
-            transition={layoutId ? { type: 'spring', stiffness: 400, damping: 30 } : { duration: 0.12 }}
+            transition={{ duration: 0.12 }}
         >
             <button
                 type="button"
@@ -188,7 +185,6 @@ export function ModelEditFormBody({
 }
 
 type ModelEditOverlayProps = {
-    layoutId: string;
     modelName: string;
     brandColor: string;
     editValues: ModelEditValues;
@@ -199,7 +195,6 @@ type ModelEditOverlayProps = {
 };
 
 export function ModelEditOverlay({
-    layoutId,
     modelName,
     brandColor,
     editValues,
@@ -210,9 +205,11 @@ export function ModelEditOverlay({
 }: ModelEditOverlayProps) {
     return (
         <motion.div
-            layoutId={layoutId}
             className="absolute inset-x-0 top-0 z-20 flex flex-col bg-card p-5 rounded-3xl border border-border shadow-sm"
-            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.12 }}
         >
             <h3 className="text-sm font-semibold text-card-foreground line-clamp-1 mb-3">
                 {modelName}

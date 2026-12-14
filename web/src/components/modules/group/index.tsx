@@ -4,7 +4,10 @@ import { useCallback, useDeferredValue, useMemo } from 'react';
 import { AlertCircle, FolderTree } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { GroupCard } from './Card';
-import { type Group as GroupType, useGroupList } from '@/api/endpoints/group';
+import { memberKey } from './utils';
+import { useModelChannelList } from '@/api/endpoints/model';
+import { useGroupHealthList } from '@/api/endpoints/group-health';
+import { type Group as GroupType, useDeletingGroupIds, useGroupList } from '@/api/endpoints/group';
 import { useSearchStore, useToolbarViewOptionsStore } from '@/components/modules/toolbar';
 import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
 import { Button } from '@/components/ui/button';
@@ -21,6 +24,18 @@ export function Group() {
     const tCommon = useTranslations('common');
     const isMobile = useIsMobile();
     const { data: groups, isLoading, error, refetch } = useGroupList();
+    const deletingIds = useDeletingGroupIds();
+    const { data: modelChannels } = useModelChannelList();
+    const { data: healthViews, isEnabled: healthEnabled } = useGroupHealthList();
+    const modelChannelByKey = useMemo(
+        () => new Map(modelChannels?.map((channel) => [memberKey(channel), channel])),
+        [modelChannels],
+    );
+    const healthByGroup = useMemo(
+        () => new Map(healthViews?.map((view) => [view.group_id, view])),
+        [healthViews],
+    );
+
     const pageKey = 'group' as const;
     const rawSearchTerm = useSearchStore((s) => s.getSearchTerm(pageKey));
     const searchTerm = useDeferredValue(rawSearchTerm);
@@ -46,10 +61,19 @@ export function Group() {
 
     const visibleGroups = useMemo(() => {
         const term = searchTerm.toLowerCase().trim();
-        return !term ? sortedGroups : sortedGroups.filter((g) => g.name.toLowerCase().includes(term));
-    }, [sortedGroups, searchTerm]);
+        if (!term && !deletingIds.length) return sortedGroups;
+        return sortedGroups.filter((group) =>
+            !deletingIds.includes(group.id!) && (!term || group.name.toLowerCase().includes(term)));
+    }, [sortedGroups, searchTerm, deletingIds]);
 
-    const renderGroupCard = useCallback((group: GroupType) => <GroupCard group={group} />, []);
+    const renderGroupCard = useCallback((group: GroupType) => (
+        <GroupCard
+            group={group}
+            modelChannelByKey={modelChannelByKey}
+            healthEnabled={healthEnabled}
+            healthView={group.id ? healthByGroup.get(group.id) : undefined}
+        />
+    ), [modelChannelByKey, healthEnabled, healthByGroup]);
 
     if (isLoading && !groups) {
         return (
@@ -93,6 +117,7 @@ export function Group() {
         <VirtualizedGrid
             items={visibleGroups}
             columns={GROUP_GRID_COLUMNS}
+            overscan={1}
             estimateItemHeight={isMobile ? 210 : 520}
             gap={isMobile ? 12 : 16}
             getItemKey={getGroupItemKey}

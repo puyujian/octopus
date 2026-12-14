@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useDeferredValue, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Check, ChevronDownIcon, Plus, Search, Sparkles, Trash2, List } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import * as AccordionPrimitive from '@radix-ui/react-accordion';
 import { useModelChannelList, type LLMChannel } from '@/api/endpoints/model';
+import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
 import { Button } from '@/components/ui/button';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -278,7 +279,7 @@ function ModelPickerSection({
     const [openChannels, setOpenChannels] = useState<string[]>([]);
 
     const selectedKeys = useMemo(() => new Set(selectedMembers.map(memberKey)), [selectedMembers]);
-    const normalizedSearch = searchKeyword.trim().toLowerCase();
+    const normalizedSearch = useDeferredValue(searchKeyword.trim().toLowerCase());
 
     const channels = useMemo(() => {
         const byId = new Map<number, { id: number; name: string; models: LLMChannel[] }>();
@@ -293,26 +294,60 @@ function ModelPickerSection({
             .sort((a, b) => a.id - b.id);
     }, [modelChannels]);
 
-    const filteredChannels = useMemo(() => {
-        if (!normalizedSearch) return channels;
-        return channels.reduce<typeof channels>((acc, channel) => {
-            if (channel.name.toLowerCase().includes(normalizedSearch)) {
-                acc.push(channel);
-                return acc;
-            }
-
-            const models = channel.models.filter((model) => model.name.toLowerCase().includes(normalizedSearch));
-            if (models.length > 0) acc.push({ ...channel, models });
-            return acc;
-        }, []);
-    }, [channels, normalizedSearch]);
-
-    const hasSearch = normalizedSearch.length > 0;
+    const searchResults = useMemo(() => {
+        if (!normalizedSearch) return [];
+        return channels.flatMap((channel) => {
+            const models = channel.name.toLowerCase().includes(normalizedSearch)
+                ? channel.models
+                : channel.models.filter((model) => model.name.toLowerCase().includes(normalizedSearch));
+            const available = models.reduce((n, model) => n + Number(!selectedKeys.has(memberKey(model))), 0);
+            const label = `${channel.name} · ${available}/${models.length}`;
+            return models.map((model) => ({ model, label }));
+        });
+    }, [channels, normalizedSearch, selectedKeys]);
 
     const modelSourceLabel = (model: LLMChannel) => [model.site_name, model.site_account_name, model.site_group_name]
         .map((value) => value?.trim())
         .filter(Boolean)
         .join(' / ');
+
+    const renderModel = (m: LLMChannel, channelLabel?: string) => {
+        const isSelected = selectedKeys.has(memberKey(m));
+        const { Avatar } = getModelIcon(m.name);
+        const sourceLabel = modelSourceLabel(m);
+        const isSiteChannel = m.site_id != null;
+        const suffix = [channelLabel, sourceLabel, isSiteChannel ? null : m.endpoint_type?.trim()]
+            .filter(Boolean)
+            .join(' · ');
+        return (
+            <button
+                key={memberKey(m)}
+                type="button"
+                onClick={() => !isSelected && onAdd(m)}
+                disabled={isSelected}
+                className={cn(
+                    'w-full flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-background px-2.5 py-2 text-left transition-colors',
+                    isSelected ? 'opacity-60 cursor-not-allowed' : 'hover:bg-muted'
+                )}
+            >
+                <span className="flex items-center gap-2 min-w-0">
+                    <Avatar size={16} />
+                    <span className="min-w-0 flex flex-col">
+                        <span className="text-sm font-medium truncate">{m.name}</span>
+                        {suffix && <span className="text-[10px] text-muted-foreground truncate">{suffix}</span>}
+                    </span>
+                </span>
+
+                <span className="shrink-0 text-muted-foreground">
+                    {isSelected ? (
+                        <Check className="size-4 text-primary" />
+                    ) : (
+                        <Plus className="size-4" />
+                    )}
+                </span>
+            </button>
+        );
+    };
 
     return (
         <div className={cn('rounded-xl border border-border/50 bg-muted/30 flex flex-col min-h-0 flex-1 overflow-hidden', className)}>
@@ -348,82 +383,61 @@ function ModelPickerSection({
                 </button>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-2 overscroll-contain">
-                <Accordion
-                    type="multiple"
-                    className="w-full space-y-2"
-                    value={hasSearch ? filteredChannels.map((c) => `channel-${c.id}`) : openChannels}
-                    onValueChange={(v) => hasSearch ? undefined : setOpenChannels(v)}
-                >
-                    {filteredChannels.map((channel) => {
-                        const total = channel.models.length;
-                        const selectedCount = channel.models.reduce(
-                            (acc, m) => acc + (selectedKeys.has(memberKey(m)) ? 1 : 0),
-                            0
-                        );
-                        const available = total - selectedCount;
-                        const channelValue = `channel-${channel.id}`;
-                        const isOpen = hasSearch || openChannels.includes(channelValue);
+            {normalizedSearch ? (
+                <div className="flex-1 min-h-0 p-2">
+                    <VirtualizedGrid
+                        key={normalizedSearch}
+                        items={searchResults}
+                        columns={{ default: 1 }}
+                        estimateItemHeight={53}
+                        gap={6}
+                        scrollClassName="overscroll-contain"
+                        getItemKey={({ model }) => memberKey(model)}
+                        renderItem={({ model, label }) => renderModel(model, label)}
+                    />
+                </div>
+            ) : (
+                <div className="flex-1 min-h-0 overflow-y-auto p-2 overscroll-contain">
+                    <Accordion
+                        type="multiple"
+                        className="w-full space-y-2"
+                        value={openChannels}
+                        onValueChange={setOpenChannels}
+                    >
+                        {channels.map((channel) => {
+                            const total = channel.models.length;
+                            const selectedCount = channel.models.reduce(
+                                (acc, m) => acc + (selectedKeys.has(memberKey(m)) ? 1 : 0),
+                                0
+                            );
+                            const available = total - selectedCount;
+                            const channelValue = `channel-${channel.id}`;
+                            const isOpen = openChannels.includes(channelValue);
 
-                        return (
-                            <AccordionItem key={channel.id} value={channelValue}>
-                                <AccordionPrimitive.Header className="rounded-lg bg-muted sticky top-0 z-10 flex px-2 overflow-hidden">
-                                    <AccordionPrimitive.Trigger className="flex flex-1 min-w-0 items-center gap-4 py-4 text-left text-sm transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]>svg]:rotate-180">
-                                        <span className="truncate">{channel.name}</span>
-                                        <span className="text-xs text-muted-foreground shrink-0">
-                                            {available}/{total}
-                                        </span>
-                                        <ChevronDownIcon className="text-muted-foreground pointer-events-none size-4 shrink-0 transition-transform duration-200" />
-                                    </AccordionPrimitive.Trigger>
-                                </AccordionPrimitive.Header>
-                                <AccordionContent className="px-2 pt-2">
-                                    {isOpen && (
-                                    <div className="flex flex-col gap-1.5">
-                                        {channel.models.map((m) => {
-                                            const isSelected = selectedKeys.has(memberKey(m));
-                                            const { Avatar } = getModelIcon(m.name);
-                                            const sourceLabel = modelSourceLabel(m);
-                                            const isSiteChannel = m.site_id != null;
-                                            const suffix = [sourceLabel, isSiteChannel ? null : m.endpoint_type?.trim()]
-                                                .filter(Boolean)
-                                                .join(' · ');
-                                            return (
-                                                <button
-                                                    key={memberKey(m)}
-                                                    type="button"
-                                                    onClick={() => !isSelected && onAdd(m)}
-                                                    disabled={isSelected}
-                                                    className={cn(
-                                                        'w-full flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-background px-2.5 py-2 text-left transition-colors',
-                                                        isSelected ? 'opacity-60 cursor-not-allowed' : 'hover:bg-muted'
-                                                    )}
-                                                >
-                                                    <span className="flex items-center gap-2 min-w-0">
-                                                        <Avatar size={16} />
-                                                        <span className="min-w-0 flex flex-col">
-                                                            <span className="text-sm font-medium truncate">{m.name}</span>
-                                                            {suffix && <span className="text-[10px] text-muted-foreground truncate">{suffix}</span>}
-                                                        </span>
-                                                    </span>
-
-                                                    <span className="shrink-0 text-muted-foreground">
-                                                        {isSelected ? (
-                                                            <Check className="size-4 text-primary" />
-                                                        ) : (
-                                                            <Plus className="size-4" />
-                                                        )}
-                                                    </span>
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                    )}
-                                </AccordionContent>
-                            </AccordionItem>
-                        );
-                    })}
-                </Accordion>
-            </div>
+                            return (
+                                <AccordionItem key={channel.id} value={channelValue}>
+                                    <AccordionPrimitive.Header className="rounded-lg bg-muted sticky top-0 z-10 flex px-2 overflow-hidden">
+                                        <AccordionPrimitive.Trigger className="flex flex-1 min-w-0 items-center gap-4 py-4 text-left text-sm transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]>svg]:rotate-180">
+                                            <span className="truncate">{channel.name}</span>
+                                            <span className="text-xs text-muted-foreground shrink-0">
+                                                {available}/{total}
+                                            </span>
+                                            <ChevronDownIcon className="text-muted-foreground pointer-events-none size-4 shrink-0 transition-transform duration-200" />
+                                        </AccordionPrimitive.Trigger>
+                                    </AccordionPrimitive.Header>
+                                    <AccordionContent className="px-2 pt-2">
+                                        {isOpen && (
+                                            <div className="flex flex-col gap-1.5">
+                                                {channel.models.map((model) => renderModel(model))}
+                                            </div>
+                                        )}
+                                    </AccordionContent>
+                                </AccordionItem>
+                            );
+                        })}
+                    </Accordion>
+                </div>
+            )}
         </div>
     );
 }

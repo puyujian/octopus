@@ -7,6 +7,7 @@ import {
     useCallback,
     useEffect,
     useImperativeHandle,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -34,6 +35,7 @@ export interface VirtualizedGridHandle {
 
 interface VirtualizedGridProps<T> {
     gridRef?: Ref<VirtualizedGridHandle>;
+    scrollClassName?: string;
     items: T[];
     layout?: 'grid' | 'list';
     columns: ResponsiveColumns | ((containerWidth: number) => number);
@@ -62,63 +64,27 @@ function getColumnsForWidth(
     return columns.default ?? 1;
 }
 
-interface VirtualizedRowContentProps<T> {
-    items: T[];
-    rowStartIndex: number;
-    rowEndIndex: number;
-    columnCount: number;
-    gap: number;
-    rowPaddingBottom: number;
-    getItemKey: (item: T, index: number) => string | number;
-    renderItem: (item: T, index: number) => ReactNode;
+interface GridItemProps<T> {
+    item: T;
+    index: number;
+    renderItem: VirtualizedGridProps<T>['renderItem'];
 }
 
-function VirtualizedRowContentInner<T>({
-    items,
-    rowStartIndex,
-    rowEndIndex,
-    columnCount,
-    gap,
-    rowPaddingBottom,
-    getItemKey,
-    renderItem,
-}: VirtualizedRowContentProps<T>) {
-    const rowItems = items.slice(rowStartIndex, rowEndIndex);
-
-    return (
-        <div
-            className="grid"
-            style={{
-                gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
-                gap: `${gap}px`,
-                paddingBottom: `${rowPaddingBottom}px`,
-            }}
-        >
-            {rowItems.map((item, columnIndex) => {
-                const itemIndex = rowStartIndex + columnIndex;
-                return (
-                    <div key={String(getItemKey(item, itemIndex))} className="min-w-0">
-                        {renderItem(item, itemIndex)}
-                    </div>
-                );
-            })}
-        </div>
-    );
+function GridItemInner<T>({ item, index, renderItem }: GridItemProps<T>) {
+    return renderItem(item, index);
 }
 
-// 行级 memo：滚动期间虚拟列表更新可视区间或位移时，避免已挂载的可见卡片全部重渲染
-const VirtualizedRowContent = memo(VirtualizedRowContentInner) as <T>(
-    props: VirtualizedRowContentProps<T>
-) => ReactNode;
+const GridItem = memo(GridItemInner) as typeof GridItemInner;
 
 export function VirtualizedGrid<T>({
     gridRef,
+    scrollClassName = 'overscroll-y-contain pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-4 rounded-t-2xl sm:rounded-t-3xl',
     items,
     layout = 'grid',
     columns,
     estimateItemHeight,
     gap = 16,
-    overscan = 4,
+    overscan = 2,
     getItemKey,
     renderItem,
     header = null,
@@ -135,7 +101,7 @@ export function VirtualizedGrid<T>({
     const containerRef = useRef<HTMLDivElement | null>(null);
     const reachEndTriggeredRowCountRef = useRef<number | null>(null);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const el = containerRef.current;
         if (!el) return;
 
@@ -196,16 +162,8 @@ export function VirtualizedGrid<T>({
         getScrollElement: () => containerRef.current,
         getItemKey: getVirtualRowKey,
         estimateSize: () => estimateItemHeight + gap,
-        measureElement: (element) =>
-            element instanceof HTMLElement
-                ? element.offsetHeight
-                : element.getBoundingClientRect().height,
         overscan,
     });
-
-    useEffect(() => {
-        rowVirtualizer.measure();
-    }, [layout, columnCount, gap, estimateItemHeight, rowVirtualizer]);
 
     useImperativeHandle(gridRef, () => ({
         scrollToIndex: (itemIndex, options) => {
@@ -252,7 +210,8 @@ export function VirtualizedGrid<T>({
     }, [onReachEnd, reachEndEnabled, itemRowCount, reachEndOffset, lastVisibleItemRow]);
 
     return (
-        <div className="relative h-full min-h-0 w-full overflow-hidden rounded-t-2xl sm:rounded-t-3xl">
+        <div className="relative h-full min-h-0 w-full overflow-hidden">
+            {/* 虚拟列表自行修正行高差，禁止浏览器在移除顶部行时再次调整滚动位置。 */}
             <div
                 ref={containerRef}
                 onScroll={onScroll ? (event) => {
@@ -263,75 +222,51 @@ export function VirtualizedGrid<T>({
                         clientHeight: target.clientHeight,
                     });
                 } : undefined}
-                className="relative h-full w-full overflow-y-auto overscroll-y-contain touch-pan-y pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-4 [-webkit-overflow-scrolling:touch]"
+                className={`relative h-full w-full overflow-y-auto touch-pan-y [overflow-anchor:none] [-webkit-overflow-scrolling:touch] ${scrollClassName}`}
             >
                 {rowCount === 0 ? null : (
                     <div className="relative w-full" style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
-                        {virtualRows.map((virtualRow) => {
-                            if (hasHeaderRow && virtualRow.index === 0) {
-                                return (
-                                    <div
-                                        key={virtualRow.key}
-                                        data-index={virtualRow.index}
-                                        ref={rowVirtualizer.measureElement}
-                                        className="absolute left-0 top-0 w-full"
-                                        style={{
-                                            transform: `translateY(${virtualRow.start}px)`,
-                                            contain: 'layout',
-                                        }}
-                                    >
-                                        {header}
-                                    </div>
-                                );
-                            }
+                        {/* 同一层按卡片 ID 复用节点，删除或排序后跨行的卡片也无需重新挂载。 */}
+                        <div
+                            className="absolute left-0 top-0 grid w-full"
+                            style={{
+                                gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
+                                columnGap: gap,
+                                transform: `translateY(${virtualRows[0]?.start ?? 0}px)`,
+                                contain: 'layout',
+                            }}
+                        >
+                            {virtualRows.flatMap((row) => {
+                                const itemRow = row.index - headerRowCount;
+                                if (itemRow < 0 || itemRow === itemRowCount) {
+                                    return (
+                                        <div key={row.key} data-index={row.index} ref={rowVirtualizer.measureElement} className="col-span-full min-w-0">
+                                            {itemRow < 0 ? header : footer}
+                                        </div>
+                                    );
+                                }
 
-                            const itemRowIndex = virtualRow.index - headerRowCount;
-
-                            if (hasFooterRow && itemRowIndex === itemRowCount) {
-                                return (
-                                    <div
-                                        key={virtualRow.key}
-                                        data-index={virtualRow.index}
-                                        ref={rowVirtualizer.measureElement}
-                                        className="absolute left-0 top-0 w-full"
-                                        style={{
-                                            transform: `translateY(${virtualRow.start}px)`,
-                                            contain: 'layout',
-                                        }}
-                                    >
-                                        {footer}
-                                    </div>
-                                );
-                            }
-
-                            const rowStartIndex = itemRowIndex * columnCount;
-                            const rowEndIndex = Math.min(rowStartIndex + columnCount, items.length);
-                            const rowPaddingBottom = itemRowIndex === itemRowCount - 1 && !hasFooterRow ? 0 : gap;
-
-                            return (
-                                <div
-                                    key={virtualRow.key}
-                                    data-index={virtualRow.index}
-                                    ref={rowVirtualizer.measureElement}
-                                    className="absolute left-0 top-0 w-full"
-                                    style={{
-                                        transform: `translateY(${virtualRow.start}px)`,
-                                        contain: 'layout',
-                                    }}
-                                >
-                                    <VirtualizedRowContent
-                                        items={items}
-                                        rowStartIndex={rowStartIndex}
-                                        rowEndIndex={rowEndIndex}
-                                        columnCount={columnCount}
-                                        gap={gap}
-                                        rowPaddingBottom={rowPaddingBottom}
-                                        getItemKey={getItemKey}
-                                        renderItem={renderItem}
-                                    />
-                                </div>
-                            );
-                        })}
+                                const start = itemRow * columnCount;
+                                const paddingBottom = row.index === rowCount - 1 ? 0 : gap;
+                                return items.slice(start, start + columnCount).map((item, column) => {
+                                    const index = start + column;
+                                    return (
+                                        <div key={getItemKey(item, index)} className="relative min-w-0" style={{ paddingBottom }}>
+                                            {/* Grid 等高拉伸，首列的测量节点覆盖整行高度，随行首变化独立卸载。 */}
+                                            {column === 0 && (
+                                                <div
+                                                    key={row.key}
+                                                    ref={rowVirtualizer.measureElement}
+                                                    data-index={row.index}
+                                                    className="pointer-events-none absolute inset-0"
+                                                />
+                                            )}
+                                            <GridItem item={item} index={index} renderItem={renderItem} />
+                                        </div>
+                                    );
+                                });
+                            })}
+                        </div>
                     </div>
                 )}
             </div>

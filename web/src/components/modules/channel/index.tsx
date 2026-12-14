@@ -7,7 +7,6 @@ import { Card } from './Card';
 import { useSearchStore, useToolbarViewOptionsStore } from '@/components/modules/toolbar';
 import { cn } from '@/lib/utils';
 import { VirtualizedGrid, type VirtualizedGridHandle } from '@/components/common/VirtualizedGrid';
-import { AnimatePresence, motion } from 'motion/react';
 import {
     isChannelJumpTarget,
     type ChannelJumpTarget,
@@ -230,40 +229,31 @@ export function Channel() {
     return (
         <div className="flex h-full min-h-0 flex-col">
             <div className="relative flex-1 min-h-0">
-                <AnimatePresence mode={isMobile ? 'sync' : 'wait'} initial={false}>
-                    <motion.div
-                        key={activeTab}
-                        initial={isMobile ? false : { opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={isMobile ? { opacity: 1 } : { opacity: 0, y: -4 }}
-                        transition={{ duration: isMobile ? 0 : 0.18, ease: [0.4, 0, 0.2, 1] }}
-                        className="absolute inset-0 flex flex-col min-h-0"
-                    >
-                        {activeTab === 'site' ? (
-                            <Suspense fallback={siteChannelFallback}>
-                                <SiteChannelSection
-                                    searchTerm={searchTerm}
-                                    sortField={sortField}
-                                    sortOrder={sortOrder}
-                                    layout={layout}
-                                />
-                            </Suspense>
-                        ) : (
-                            <VirtualizedGrid
-                                gridRef={gridRef}
-                                items={visibleManualChannels}
+                <div key={activeTab} className="octo-page-enter absolute inset-0 flex flex-col min-h-0">
+                    {activeTab === 'site' ? (
+                        <Suspense fallback={siteChannelFallback}>
+                            <SiteChannelSection
+                                searchTerm={searchTerm}
+                                sortField={sortField}
+                                sortOrder={sortOrder}
                                 layout={layout}
-                                columns={manualColumnCompute}
-                                estimateItemHeight={isMobile ? 204 : 216}
-                                gap={isMobile ? 12 : 16}
-                                header={manualHeader}
-                                footer={manualFooter}
-                                getItemKey={getChannelItemKey}
-                                renderItem={renderChannelCard}
                             />
-                        )}
-                    </motion.div>
-                </AnimatePresence>
+                        </Suspense>
+                    ) : (
+                        <VirtualizedGrid
+                            gridRef={gridRef}
+                            items={visibleManualChannels}
+                            layout={layout}
+                            columns={manualColumnCompute}
+                            estimateItemHeight={isMobile ? 204 : 216}
+                            gap={isMobile ? 12 : 16}
+                            header={manualHeader}
+                            footer={manualFooter}
+                            getItemKey={getChannelItemKey}
+                            renderItem={renderChannelCard}
+                        />
+                    )}
+                </div>
             </div>
         </div>
     );

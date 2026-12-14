@@ -37,6 +37,7 @@ export default function CostAreaChart({
                 />
                 <ChartTooltip cursor={false} content={<ChartTooltipContent indicator="line" />} />
                 <Area
+                    isAnimationActive={false}
                     type="monotone"
                     dataKey="total_cost"
                     stroke="var(--chart-1)"

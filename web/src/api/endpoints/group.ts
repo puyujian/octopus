@@ -1,6 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { replaceEqualDeep, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../client';
 import { logger } from '@/lib/logger';
+import type { GroupHealthGroupView } from './group-health';
 import { AutoGroupType } from './channel';
 
 /**
@@ -165,6 +166,16 @@ export interface GroupAutoGroupRunRequest {
     channel_ids?: number[];
 }
 
+// 服务端从 map 返回分组，顺序不固定。按 ID 复用未变化的对象，避免删除和轮询使后续卡片全部刷新。
+function shareGroups(previous: unknown, next: unknown) {
+    if (!Array.isArray(previous) || !Array.isArray(next)) return next;
+    const byId = new Map(previous.map((group: Group) => [group.id, group]));
+    const groups = next.map((group: Group) => replaceEqualDeep(byId.get(group.id), group));
+    return previous.length === groups.length && groups.every((group) => group === byId.get(group.id))
+        ? previous
+        : groups;
+}
+
 /**
  * 获取分组列表 Hook
  * 
@@ -179,9 +190,8 @@ export interface GroupAutoGroupRunRequest {
 export function useGroupList() {
     return useQuery({
         queryKey: ['groups', 'list'],
-        queryFn: async () => {
-            return apiClient.get<Group[]>('/api/v1/group/list');
-        },
+        queryFn: ({ signal }) => apiClient.get<Group[]>('/api/v1/group/list', undefined, { signal }),
+        structuralSharing: shareGroups,
         refetchInterval: 30000,
     });
 }
@@ -286,16 +296,18 @@ export function useUpdateGroup() {
         onMutate: (data) => {
             // 同步取消列表请求并写入乐观顺序，避免旧响应覆盖更新。
             queryClient.cancelQueries({ queryKey: ['groups', 'list'] });
-            const previous = queryClient.getQueryData<Group[]>(['groups', 'list']);
+            const previous = queryClient.getQueryData<Group[]>(['groups', 'list'])?.find((group) => group.id === data.id);
             queryClient.setQueryData<Group[]>(['groups', 'list'], (old) => {
                 if (!old) return old;
                 return old.map((g) => (g.id === data.id ? applyGroupUpdate(g, data) : g));
             });
             return { previous };
         },
-        onError: (error, _vars, context) => {
-            if (context?.previous) {
-                queryClient.setQueryData(['groups', 'list'], context.previous);
+        onError: (error, data, context) => {
+            const previous = context?.previous;
+            if (previous) {
+                queryClient.setQueryData<Group[]>(['groups', 'list'], (groups) =>
+                    groups?.map((group) => group.id === data.id ? previous : group));
             }
             logger.error('分组更新失败:', error);
         },
@@ -308,24 +320,34 @@ export function useUpdateGroup() {
     });
 }
 
-/**
- * 删除分组 Hook
- * 
- * @example
- * const deleteGroup = useDeleteGroup();
- * 
- * deleteGroup.mutate(1); // 删除 ID 为 1 的分组
- */
+const deleteGroupKey = ['groups', 'delete'];
+
+// 删除中仅从视图隐藏，失败时自动恢复，不回滚其他分组的并发修改。
+export function useDeletingGroupIds() {
+    return useMutationState({
+        filters: { mutationKey: deleteGroupKey, status: 'pending' },
+        select: (mutation) => mutation.state.variables as number,
+    });
+}
+
 export function useDeleteGroup() {
     const queryClient = useQueryClient();
 
     return useMutation({
-        mutationFn: async (id: number) => {
-            return apiClient.delete<null>(`/api/v1/group/delete/${id}`);
-        },
-        onSuccess: () => {
-            logger.log('分组删除成功');
-            queryClient.invalidateQueries({ queryKey: ['groups', 'list'] });
+        mutationKey: deleteGroupKey,
+        mutationFn: (id: number) => apiClient.delete<string>(`/api/v1/group/delete/${id}`),
+        onSuccess: async (_, id) => {
+            const listKey = ['groups', 'list'];
+            const healthKey = ['group-health', 'list'];
+            await Promise.all([
+                queryClient.cancelQueries({ queryKey: listKey }),
+                queryClient.getQueryData(healthKey) === undefined
+                    ? queryClient.invalidateQueries({ queryKey: healthKey })
+                    : queryClient.cancelQueries({ queryKey: healthKey }),
+            ]);
+            queryClient.setQueryData<Group[]>(listKey, (groups) => groups?.filter((group) => group.id !== id));
+            queryClient.setQueryData<GroupHealthGroupView[]>(healthKey, (views) => views?.filter((view) => view.group_id !== id));
+            queryClient.removeQueries({ queryKey: ['groups', 'presets', id] });
         },
         onError: (error) => {
             logger.error('分组删除失败:', error);

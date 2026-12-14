@@ -10,14 +10,13 @@ import Logo from '@/components/modules/logo';
 import { Toolbar } from '@/components/modules/toolbar';
 import { ChannelTabSwitcher } from '@/components/modules/channel/TabSwitcher';
 import { ProxyPoolDialogHost } from '@/components/modules/proxy-pool/ProxyPoolDialogHost';
-import { EASING, ENTRANCE_VARIANTS, MOBILE_PAGE_TRANSITION } from '@/lib/animations/fluid-transitions';
+import { EASING } from '@/lib/animations/fluid-transitions';
 import { useQueryClient } from '@tanstack/react-query';
 import { CONTENT_MAP } from '@/route';
 import { apiClient } from '@/api/client';
 import { logger } from '@/lib/logger';
 import { useHomeViewStore } from '@/components/modules/home/store';
 import { useChannelTabStore } from '@/components/modules/channel/tab-store';
-import { useIsMobile } from '@/hooks/use-mobile';
 
 const LoginForm = lazy(() =>
     import('@/components/modules/login').then((m) => ({ default: m.LoginForm }))
@@ -37,8 +36,6 @@ function FullscreenFallback() {
 export function AppContainer() {
     const { isAuthenticated, isAPIKeyAuth, isLoading: authLoading } = useAuth();
     const activeItem = useNavStore((state) => state.activeItem);
-    const direction = useNavStore((state) => state.direction);
-    const isMobile = useIsMobile();
     const t = useTranslations('navbar');
     const queryClient = useQueryClient();
     const bootstrapStartedRef = useRef(false);
@@ -231,35 +228,12 @@ export function AppContainer() {
                         <Logo size={34} className="md:size-12" />
                     </div>
                     <div className="col-start-2 row-start-1 min-w-0 overflow-hidden">
-                        <AnimatePresence mode={isMobile ? 'popLayout' : 'wait'} initial={false} custom={direction}>
-                            <motion.div
-                                key={activeItem}
-                                custom={direction}
-                                variants={{
-                                    initial: (dir: number) => ({
-                                        y: isMobile ? 10 * dir : 20 * dir,
-                                        opacity: 0,
-                                    }),
-                                    animate: {
-                                        y: 0,
-                                        opacity: 1,
-                                    },
-                                    exit: (dir: number) => ({
-                                        y: isMobile ? -10 * dir : -20 * dir,
-                                        opacity: 0,
-                                    }),
-                                }}
-                                initial="initial"
-                                animate="animate"
-                                exit="exit"
-                                transition={{ duration: isMobile ? 0.18 : 0.2, ease: EASING.easeOutExpo }}
-                                className="flex min-w-0 items-baseline"
-                            >
-                                <h1 className="truncate text-lg font-bold tracking-tight sm:text-2xl md:mt-1 md:text-3xl">
-                                    {t(activeItem)}
-                                </h1>
-                            </motion.div>
-                        </AnimatePresence>
+                        <h1
+                            key={activeItem}
+                            className="octo-page-enter truncate text-lg font-bold tracking-tight sm:text-2xl md:mt-1 md:text-3xl"
+                        >
+                            {t(activeItem)}
+                        </h1>
                     </div>
                     {activeItem === 'channel' && (
                         <motion.div
@@ -275,19 +249,7 @@ export function AppContainer() {
                         <Toolbar />
                     </div>
                 </header>
-                <AnimatePresence mode={isMobile ? 'sync' : 'wait'} initial={false}>
-                    <motion.div
-                        key={activeItem}
-                        variants={isMobile ? undefined : ENTRANCE_VARIANTS.content}
-                        initial={isMobile ? { opacity: 0, x: 16 * direction } : 'initial'}
-                        animate={isMobile ? { opacity: 1, x: 0 } : 'animate'}
-                        exit={isMobile ? undefined : { opacity: 0, scale: 0.98 }}
-                        transition={isMobile ? MOBILE_PAGE_TRANSITION : { duration: 0.2, ease: EASING.easeOutExpo }}
-                        className="h-full min-h-0 flex-1"
-                    >
-                        <ContentLoader activeRoute={activeItem} />
-                    </motion.div>
-                </AnimatePresence>
+                <ContentLoader activeRoute={activeItem} />
                 <ProxyPoolDialogHost />
             </main>
         </motion.div>

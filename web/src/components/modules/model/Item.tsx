@@ -1,8 +1,8 @@
 'use client';
 
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pencil, Trash2, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { AnimatePresence } from 'motion/react';
 import { useTranslations } from 'next-intl';
 import { useUpdateModel, useDeleteModel, type LLMInfo } from '@/api/endpoints/model';
 import { getModelIcon } from '@/lib/model-icons';
@@ -26,9 +26,6 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
     const [isEditOpen, setIsEditOpen] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
     const [overlayRect, setOverlayRect] = useState<{ top: number; left: number; width: number } | null>(null);
-    const instanceId = useId();
-    const editLayoutId = `edit-btn-${model.name}-${instanceId}`;
-    const deleteLayoutId = `delete-btn-${model.name}-${instanceId}`;
     const cardRef = useRef<HTMLElement | null>(null);
     const editButtonRef = useRef<HTMLButtonElement | null>(null);
     const editOverlayRef = useRef<HTMLDivElement | null>(null);
@@ -69,7 +66,6 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
             cache_write: model.cache_write.toString(),
         });
         if (!isMobile) {
-            // Ensure first open already has anchor geometry so layout animation can run.
             updateOverlayRect();
         }
         setIsEditOpen(true);
@@ -278,9 +274,8 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
                             (isEditOpen || confirmDelete) && 'invisible pointer-events-none'
                         )}
                     >
-                        <motion.button
+                        <button
                             ref={editButtonRef}
-                            layoutId={editLayoutId}
                             type="button"
                             aria-label={t('card.edit')}
                             onClick={handleEditClick}
@@ -289,10 +284,9 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
                             title={t('card.edit')}
                         >
                             <Pencil className="size-4" />
-                        </motion.button>
+                        </button>
 
-                        <motion.button
-                            layoutId={deleteLayoutId}
+                        <button
                             type="button"
                             aria-label={t('card.delete')}
                             onClick={handleDeleteClick}
@@ -301,7 +295,7 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
                             title={t('card.delete')}
                         >
                             <Trash2 className="size-4" />
-                        </motion.button>
+                        </button>
                     </div>
                 </>
             )}
@@ -309,7 +303,6 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
             <AnimatePresence>
                 {confirmDelete && (
                     <ModelDeleteOverlay
-                        layoutId={isMobile ? undefined : deleteLayoutId}
                         isPending={deleteModel.isPending}
                         onCancel={handleCancelDelete}
                         onConfirm={handleConfirmDelete}
@@ -352,7 +345,6 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
                             >
                                 <div className="relative">
                                     <ModelEditOverlay
-                                        layoutId={editLayoutId}
                                         modelName={model.name}
                                         brandColor={brandColor}
                                         editValues={editValues}

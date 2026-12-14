@@ -13,8 +13,6 @@ export function parseNavItemFromHash(hash: string): NavItem | null {
 
 interface NavState {
     activeItem: NavItem;
-    prevItem: NavItem | null;
-    direction: number;
     setActiveItem: (item: NavItem, options?: { syncHash?: boolean }) => void;
 }
 
@@ -22,8 +20,6 @@ export const useNavStore = create<NavState>()(
     persist(
         (set, get) => ({
             activeItem: 'home',
-            prevItem: null,
-            direction: 0,
             setActiveItem: (item, options) => {
                 const { activeItem } = get();
                 if (activeItem === item) {
@@ -36,15 +32,7 @@ export const useNavStore = create<NavState>()(
                     return;
                 }
 
-                const currentIndex = NAV_ORDER.indexOf(activeItem);
-                const newIndex = NAV_ORDER.indexOf(item);
-                const direction = newIndex > currentIndex ? 1 : -1;
-
-                set({
-                    activeItem: item,
-                    prevItem: activeItem,
-                    direction,
-                });
+                set({ activeItem: item });
 
                 if (options?.syncHash !== false && typeof window !== 'undefined') {
                     const targetHash = `#${item}`;

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Activity, ArrowDownWideNarrow, ChevronDown, Clock3, LoaderCircle, Play, RotateCcw, ShieldMinus } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { toast } from 'sonner';
@@ -17,9 +17,9 @@ import {
     DialogTrigger,
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
-import { useGroupHealthEnabled } from '@/api/endpoints/setting';
+import type { Group } from '@/api/endpoints/group';
 import {
-    useGroupHealthList,
+    type GroupHealthGroupView,
     useExcludeAllFailedGroupHealthAttempts,
     useExcludeGroupHealthAttempt,
     useForceRestoreGroupHealthItem,
@@ -217,22 +217,17 @@ export function GroupHealthExcludedItems({ groupId, items }: { groupId: number; 
     </div>;
 }
 
-export function GroupHealthBadge({ groupId }: { groupId?: number }) {
+export function GroupHealthBadge({ group, view }: { group: Group; view?: GroupHealthGroupView }) {
+    const groupId = group.id;
     const t = useTranslations('group.health');
     const locale = useLocale();
-    const { enabled } = useGroupHealthEnabled();
-    const { data: views = [] } = useGroupHealthList();
     const runGroupHealth = useRunGroupHealth();
     const excludeAllFailed = useExcludeAllFailedGroupHealthAttempts();
     const [open, setOpen] = useState(false);
     const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
 
-    const view = useMemo(
-        () => views.find((item) => item.group_id === groupId),
-        [groupId, views]
-    );
     const latest = view?.latest ?? null;
-    const ordering = useGroupHealthReorder(view, runGroupHealth.isPending || excludeAllFailed.isPending);
+    const ordering = useGroupHealthReorder(group, view, runGroupHealth.isPending || excludeAllFailed.isPending);
     const attempts = ordering.attempts;
     const successCount = attempts.filter((attempt) => attempt.status === 'success').length;
     const failedActiveCount = attempts.filter((attempt) => attempt.status === 'failed' && attempt.membership_state === 'active').length;
@@ -242,7 +237,7 @@ export function GroupHealthBadge({ groupId }: { groupId?: number }) {
         { onSuccess: () => toast.success(t('batchExcludeSuccess', { count: failedActiveCount })), onError: (error) => toast.error(error.message) },
     );
 
-    if (!enabled || !groupId) return null;
+    if (!groupId) return null;
 
     const isRunning = latest?.status === 'running';
     const isRunPendingForGroup = runGroupHealth.isPending

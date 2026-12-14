@@ -1,5 +1,3 @@
-import type { Variants } from 'motion/react';
-
 // 缓动函数
 export const EASING = {
     easeOutCubic: [0.25, 0.46, 0.45, 0.94] as const,
@@ -43,61 +41,3 @@ export const SPRING = {
         mass: 0.9,
     },
 } as const;
-
-export const MOBILE_PAGE_TRANSITION = {
-    duration: 0.22,
-    ease: EASING.easeOutExpo,
-} as const;
-
-/**
- * 磁性吸附进入动画
- */
-export const ENTRANCE_VARIANTS = {
-    // 导航栏进入（仅使用 GPU 合成属性，避免移动端 filter blur 掉帧）
-    navbar: {
-        initial: {
-            opacity: 0,
-            scale: 0.9,
-        },
-        animate: {
-            opacity: 1,
-            scale: 1,
-            transition: SPRING.smooth,
-        },
-    } as Variants,
-
-    // 主内容进入
-    content: {
-        initial: {
-            scale: 0.98,
-            opacity: 0,
-        },
-        animate: {
-            scale: 1,
-            opacity: 1,
-            transition: {
-                duration: 0.28,
-                ease: EASING.easeOutExpo,
-            },
-        },
-    } as Variants,
-
-    // 头部进入
-    header: {
-        initial: {
-            y: 24,
-            opacity: 0,
-        },
-        animate: {
-            y: 0,
-            opacity: 1,
-            transition: {
-                duration: 0.35,
-                ease: EASING.easeOutExpo,
-                delay: 0.05,
-            },
-        },
-    } as Variants,
-
-};
-

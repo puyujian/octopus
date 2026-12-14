@@ -30,6 +30,7 @@ import { APIKeyExportOverlay } from './APIKeyExport';
 import { OverlayPortal } from './OverlayPortal';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/common/Toast';
+import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
 import { CopyIconButton } from '@/components/common/CopyButton';
 import type { ApiError } from '@/api/types';
 
@@ -562,14 +563,7 @@ function APIKeyKeyItem({
     const [confirmDelete, setConfirmDelete] = useState(false);
 
     return (
-        <motion.div
-            layout
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.2 } }}
-            transition={{ type: 'spring', stiffness: 500, damping: 30 }}
-            className="group relative flex items-center justify-between gap-3 p-3 rounded-xl bg-muted/50 overflow-hidden origin-top"
-        >
+        <div className="group relative flex items-center justify-between gap-3 p-3 rounded-xl bg-muted/50 overflow-hidden">
             <span className="text-sm font-medium truncate">{apiKey.name}</span>
 
             <div className="flex items-center gap-1.5">
@@ -644,7 +638,7 @@ function APIKeyKeyItem({
                     </motion.div>
                 )}
             </AnimatePresence>
-        </motion.div>
+        </div>
     );
 }
 
@@ -819,15 +813,20 @@ function APIKeyPanelBase({
                         {t('apiKey.empty')}
                     </div>
                 ) : (
-                    <AnimatePresence>
-                        {sortedApiKeys.map((apiKey) => {
+                    <VirtualizedGrid
+                        items={sortedApiKeys}
+                        columns={{ default: 1 }}
+                        estimateItemHeight={56}
+                        gap={8}
+                        scrollClassName="overscroll-y-contain"
+                        getItemKey={(apiKey) => apiKey.id}
+                        renderItem={(apiKey) => {
                             const statsLayoutId = `${statsPrefix}-${apiKey.id}`;
                             const editLayoutId = `${editPrefix}-${apiKey.id}`;
                             const exportLayoutId = `${exportPrefix}-${apiKey.id}`;
                             const deleteLayoutId = `${deletePrefix}${apiKey.id}`;
                             return (
                                 <APIKeyKeyItem
-                                    key={apiKey.id}
                                     apiKey={apiKey}
                                     statsLayoutId={statsLayoutId}
                                     editLayoutId={editLayoutId}
@@ -849,8 +848,8 @@ function APIKeyPanelBase({
                                     isDeleting={deleteAPIKey.isPending && deletingId === apiKey.id}
                                 />
                             );
-                        })}
-                    </AnimatePresence>
+                        }}
+                    />
                 )}
             </div>
         </div>
@@ -863,7 +862,7 @@ function APIKeyDialogPanel() {
         <APIKeyPanelBase
             idPrefix="apikey-dialog"
             containerClassName="rounded-2xl sm:rounded-3xl border border-border bg-card p-4 sm:p-6 space-y-4 sm:space-y-5 relative w-[calc(100vw-1rem)] sm:w-screen max-w-full md:max-w-xl"
-            listClassName="space-y-2 h-[calc(100dvh-10rem)] overflow-y-auto overscroll-y-contain"
+            listClassName="h-[calc(100dvh-10rem)]"
             renderHeaderExtra={() => (
                 <button
                     type="button"
@@ -884,7 +883,7 @@ export function SettingAPIKey() {
         <APIKeyPanelBase
             idPrefix="apikey"
             containerClassName="rounded-2xl sm:rounded-3xl border border-border bg-card p-4 sm:p-6 space-y-4 sm:space-y-5 relative"
-            listClassName="space-y-2 h-36 overflow-y-auto overscroll-y-contain"
+            listClassName="h-36"
             renderHeaderExtra={() => (
                 <MorphingDialog>
                     <MorphingDialogTrigger

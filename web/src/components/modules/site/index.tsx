@@ -10,9 +10,10 @@ import {
   type ComponentProps,
   type DragEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { useTranslations } from "next-intl";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useInView } from "motion/react";
 import {
   Site as SiteRecord,
   SiteAccount,
@@ -571,19 +572,34 @@ function estimateVisibleSiteCardHeight(item: VisibleSite, expanded: boolean) {
 function SiteCardContainer({
   siteId,
   onMeasureRef,
+  scrollRef,
+  estimatedHeight,
+  jumpTarget,
   children,
 }: {
   siteId: number;
   onMeasureRef: (siteID: number, node: HTMLElement | null) => void;
-  children: ReactNode;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  estimatedHeight: number;
+  jumpTarget: boolean;
+  children: () => ReactNode;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const inView = useInView(ref, { root: scrollRef, margin: "500px 0px", once: true });
   const refCallback = useCallback(
-    (node: HTMLElement | null) => {
-      onMeasureRef(siteId, node);
-    },
+    (node: HTMLElement | null) => onMeasureRef(siteId, node),
     [siteId, onMeasureRef],
   );
-  return <div ref={refCallback}>{children}</div>;
+
+  return (
+    <div ref={ref}>
+      {inView || jumpTarget ? (
+        <div ref={refCallback}>{children()}</div>
+      ) : (
+        <div style={{ height: estimatedHeight }} />
+      )}
+    </div>
+  );
 }
 
 export function Site() {
@@ -669,6 +685,7 @@ export function Site() {
   const siteFlashTimerRef = useRef<number | null>(null);
   const accountFlashTimerRef = useRef<number | null>(null);
   const isDesktop = !useIsMobile();
+  const scrollRef = useRef<HTMLDivElement>(null);
   const isDesktopRef = useRef(isDesktop);
 
   useEffect(() => {
@@ -778,13 +795,6 @@ export function Site() {
       });
       observer.observe(node);
       observers.set(siteID, observer);
-
-      const initialHeight = Math.round(node.getBoundingClientRect().height);
-      setSiteCardHeights((current) =>
-        current[siteID] === initialHeight
-          ? current
-          : { ...current, [siteID]: initialHeight },
-      );
     },
     [],
   );
@@ -1969,9 +1979,22 @@ export function Site() {
     );
   };
 
+  const renderSite = (item: VisibleSite) => (
+    <SiteCardContainer
+      key={item.site.id}
+      siteId={item.site.id}
+      onMeasureRef={setSiteCardMeasureRef}
+      scrollRef={scrollRef}
+      estimatedHeight={siteCardHeights[item.site.id] ?? estimateVisibleSiteCardHeight(item, expandedSiteIds.has(item.site.id))}
+      jumpTarget={forcedSiteId === item.site.id}
+    >
+      {() => renderSiteCard(item)}
+    </SiteCardContainer>
+  );
+
   return (
     <div className="h-full min-h-0 overflow-hidden rounded-t-2xl sm:rounded-t-3xl">
-      <div className="h-full overflow-y-auto overscroll-y-contain touch-pan-y [-webkit-overflow-scrolling:touch]">
+      <div ref={scrollRef} className="h-full overflow-y-auto overscroll-y-contain touch-pan-y [-webkit-overflow-scrolling:touch]">
         <PageWrapper
           className="space-y-3.5 sm:space-y-4 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-4"
           childLayout={false}
@@ -2138,39 +2161,15 @@ export function Site() {
           isDesktop ? (
             <div className="grid grid-cols-2 items-start gap-4">
               <div className="space-y-4">
-                {masonryColumns[0].map((item) => (
-                  <SiteCardContainer
-                    key={item.site.id}
-                    siteId={item.site.id}
-                    onMeasureRef={setSiteCardMeasureRef}
-                  >
-                    {renderSiteCard(item)}
-                  </SiteCardContainer>
-                ))}
+                {masonryColumns[0].map(renderSite)}
               </div>
               <div className="space-y-4">
-                {masonryColumns[1].map((item) => (
-                  <SiteCardContainer
-                    key={item.site.id}
-                    siteId={item.site.id}
-                    onMeasureRef={setSiteCardMeasureRef}
-                  >
-                    {renderSiteCard(item)}
-                  </SiteCardContainer>
-                ))}
+                {masonryColumns[1].map(renderSite)}
               </div>
             </div>
           ) : (
             <div className="space-y-3">
-              {visibleSites.map((item) => (
-                <SiteCardContainer
-                  key={item.site.id}
-                  siteId={item.site.id}
-                  onMeasureRef={setSiteCardMeasureRef}
-                >
-                  {renderSiteCard(item)}
-                </SiteCardContainer>
-              ))}
+              {visibleSites.map(renderSite)}
             </div>
           )
         ) : null}

@@ -1,11 +1,12 @@
 'use client';
 
-import { memo, useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { memo, useDeferredValue, useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, Trash2, X, Pencil, Pin, PinOff } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { type Group, useDeleteGroup, useUpdateGroup, useToggleGroupPin } from '@/api/endpoints/group';
-import { useModelChannelList } from '@/api/endpoints/model';
+import type { LLMChannel } from '@/api/endpoints/model';
+import type { GroupHealthGroupView } from '@/api/endpoints/group-health';
 import { useTranslations } from 'next-intl';
 import { EASING } from '@/lib/animations/fluid-transitions';
 import { cn } from '@/lib/utils';
@@ -76,15 +77,23 @@ function EditDialogContent({ group, displayMembers, isSubmitting, onSubmit }: Ed
     );
 }
 
-export const GroupCard = memo(function GroupCard({ group }: { group: Group }) {
+interface GroupCardProps {
+    group: Group;
+    modelChannelByKey: ReadonlyMap<string, LLMChannel>;
+    healthEnabled: boolean;
+    healthView?: GroupHealthGroupView;
+}
+
+export const GroupCard = memo(function GroupCard({ group, modelChannelByKey, healthEnabled, healthView }: GroupCardProps) {
     const t = useTranslations('group');
     const isMobile = useIsMobile();
     const queryClient = useQueryClient();
     const updateGroup = useUpdateGroup();
     const deleteGroup = useDeleteGroup();
     const togglePin = useToggleGroupPin();
-    const { data: modelChannels = [] } = useModelChannelList();
 
+    // 先显示固定高度的卡片，拖拽列表在可中断的渲染中挂载。
+    const showMemberList = useDeferredValue(true, false);
     const [confirmDelete, setConfirmDelete] = useState(false);
     const [mobileMembersExpanded, setMobileMembersExpanded] = useState(false);
     const [pendingOrder, setPendingOrder] = useState<SelectedMember[] | null>(null);
@@ -92,14 +101,6 @@ export const GroupCard = memo(function GroupCard({ group }: { group: Group }) {
     const weightTimerRef = useRef<NodeJS.Timeout | null>(null);
     const queuedOrderRef = useRef<SelectedMember[] | null>(null);
     const reorderRequestRef = useRef<Promise<void> | null>(null);
-
-    const modelChannelByKey = useMemo(() => {
-        const map = new Map<string, typeof modelChannels[number]>();
-        modelChannels.forEach((mc) => {
-            map.set(modelChannelKey(mc.channel_id, mc.name), mc);
-        });
-        return map;
-    }, [modelChannels]);
 
     const displayMembers = useMemo((): SelectedMember[] =>
         [...(group.items || [])]
@@ -440,7 +441,7 @@ export const GroupCard = memo(function GroupCard({ group }: { group: Group }) {
                 ))}
             </div>
 
-            <GroupHealthBadge groupId={group.id} />
+            {healthEnabled && group.id ? <GroupHealthBadge group={group} view={healthView} /> : null}
 
             {isMobile ? (
                 <section
@@ -538,16 +539,18 @@ export const GroupCard = memo(function GroupCard({ group }: { group: Group }) {
                 </section>
             ) : (
                 <section className="rounded-xl border border-border/50 bg-muted/30 overflow-hidden relative h-101">
-                    <MemberList
-                        members={renderedMembers}
-                        onReorder={handleReorder}
-                        onRemove={handleRemoveMember}
-                        onWeightChange={handleWeightChange}
-                        autoScrollOnAdd={false}
-                        showWeight={group.mode === GroupMode.Weighted}
-                        reorderDisabled={updateGroup.isPending && !pendingOrder}
-                        chainTouchScroll
-                    />
+                    {showMemberList && (
+                        <MemberList
+                            members={renderedMembers}
+                            onReorder={handleReorder}
+                            onRemove={handleRemoveMember}
+                            onWeightChange={handleWeightChange}
+                            autoScrollOnAdd={false}
+                            showWeight={group.mode === GroupMode.Weighted}
+                            reorderDisabled={updateGroup.isPending && !pendingOrder}
+                            chainTouchScroll
+                        />
+                    )}
                 </section>
             )}
 
